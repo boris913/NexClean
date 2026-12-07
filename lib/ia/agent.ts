@@ -23,7 +23,7 @@ import { DELAI_IA_MS, iaActive, journaliserIa } from './client';
 import { PROMPT_AGENT } from './prompts';
 import { texteBase, versionBase } from './connaissance';
 import { rapprocherLieu } from './copilote';
-import { avecPresentation, controlerMessage, creneauxRappel, declencheurPassage, montantsCites, MOTIFS_PASSAGE, PLAFOND_MESSAGES_JOUR, type Autorisations, type MotifPassage } from './agent-regles';
+import { avecPresentation, contenuPourAgent, controlerMessage, creneauxRappel, declencheurPassage, montantsCites, MOTIFS_PASSAGE, PLAFOND_MESSAGES_JOUR, type Autorisations, type MotifPassage } from './agent-regles';
 
 type Bloc = Anthropic.Beta.BetaContentBlock;
 type MessageParam = Anthropic.Beta.BetaMessageParam;
@@ -38,6 +38,8 @@ const appelClaude: AppelModele = async ({ systeme, messages, outils }) => {
   const r = await client.beta.messages.create({
     model: env().IA_MODELE_AGENT,
     max_tokens: 4000,
+    // Échange court : effort bas pour tenir dans le délai par appel (DELAI_IA_MS).
+    output_config: { effort: 'low' },
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
     system: systeme,
@@ -317,7 +319,7 @@ export async function agentRepond(conversationId: number, texteClient: string, m
 
     // Conversation (20 derniers messages).
     const historique = await getDb().select({ sens: schema.messageWhatsapp.sens, texte: schema.messageWhatsapp.texte, type: schema.messageWhatsapp.type }).from(schema.messageWhatsapp).where(eq(schema.messageWhatsapp.conversationId, conversationId)).orderBy(desc(schema.messageWhatsapp.horodatage), desc(schema.messageWhatsapp.id)).limit(20);
-    const messages: MessageParam[] = historique.reverse().map((m) => ({ role: m.sens === 'entrant' ? 'user' : 'assistant', content: m.texte || `[${m.type}]` }));
+    const messages: MessageParam[] = historique.reverse().map((m) => ({ role: m.sens === 'entrant' ? 'user' : 'assistant', content: contenuPourAgent(m) }));
     while (messages[0]?.role === 'assistant') messages.shift();
     if (!messages.length || messages.at(-1)!.role !== 'user') return false;
     const dejaPresente = (await getDb().select({ id: schema.evenementAgent.id }).from(schema.evenementAgent).where(and(eq(schema.evenementAgent.conversationId, conversationId), eq(schema.evenementAgent.type, fantome ? 'brouillon' : 'reponse'))).limit(1)).length > 0;

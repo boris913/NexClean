@@ -1,6 +1,6 @@
 // Règles de l'agent conversationnel (specs/COM3-02 RG-02, RG-04, RG-05), appliquées dans le code.
 import { describe, expect, it } from 'vitest';
-import { avecPresentation, controlerMessage, creneauxRappel, declencheurPassage, montantsCites } from '@/lib/ia/agent-regles';
+import { avecPresentation, contenuPourAgent, controlerMessage, creneauxRappel, declencheurPassage, montantsCites } from '@/lib/ia/agent-regles';
 import { HEURES_OUVREES_PAR_DEFAUT } from '@/lib/parametres';
 
 const t = (iso: string) => new Date(`${iso}+01:00`);
@@ -20,6 +20,14 @@ describe('passage à l’humain (RG-05)', () => {
   it('message ordinaire : pas de passage', () => {
     expect(declencheurPassage('Bonjour, je cherche une ménagère à Bonamoussadi pour lundi')).toBeNull();
     expect(declencheurPassage('Il me faut 2 agents d’entretien')).toBeNull();
+  });
+});
+
+describe('médias présentés au modèle', () => {
+  it('signalés comme non lus, légende conservée', () => {
+    expect(contenuPourAgent({ type: 'audio', texte: 'Note vocale' })).toBe('[note vocale ou fichier audio : contenu non accessible à l’assistant]');
+    expect(contenuPourAgent({ type: 'image', texte: 'Mon jardin' })).toBe('[image : contenu non accessible à l’assistant] Mon jardin');
+    expect(contenuPourAgent({ type: 'text', texte: 'Bonjour' })).toBe('Bonjour');
   });
 });
 

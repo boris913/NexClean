@@ -22,7 +22,7 @@ const schema = z.object({
   /** Identifiant du numéro (envoi des messages, COM2-02) et du compte WhatsApp Business (synchronisation des modèles). */
   WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
   WHATSAPP_WABA_ID: z.string().optional(),
-  WHATSAPP_GRAPH_VERSION: z.string().default('v21.0'),
+  WHATSAPP_GRAPH_VERSION: z.string().default('v27.0'),
   /** Raccordement d'un numéro par l'inscription intégrée de Meta (ADR 0025) : identifiant de l'application
    *  et identifiant de la configuration « Facebook Login for Business ». Non secrets. */
   WHATSAPP_APP_ID: z.string().regex(/^\d+$/).optional(),

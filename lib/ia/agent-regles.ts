@@ -79,6 +79,16 @@ export function controlerMessage(texte: string, a: Autorisations): { ok: true } 
   return { ok: true };
 }
 
+const MEDIAS_NON_LUS: Record<string, string> = { audio: 'note vocale ou fichier audio', image: 'image', video: 'vidéo', document: 'document', sticker: 'autocollant' };
+
+/** Message tel que présenté au modèle : un média est signalé comme non lu, suivi de sa légende éventuelle. */
+export function contenuPourAgent(m: { type: string; texte: string }): string {
+  const media = MEDIAS_NON_LUS[m.type];
+  if (!media) return m.texte || `[${m.type}]`;
+  const legende = m.type === 'audio' || m.type === 'sticker' ? '' : m.texte;
+  return `[${media} : contenu non accessible à l’assistant]${legende ? ` ${legende}` : ''}`;
+}
+
 /** RG-04 : présentation au premier message de l'agent dans la conversation. */
 export function avecPresentation(texte: string, premierMessage: boolean): string {
   if (!premierMessage || /assistant virtuel/i.test(texte)) return texte;

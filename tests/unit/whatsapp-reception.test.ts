@@ -21,6 +21,11 @@ describe('signature (RG-01)', () => {
 const webhook = (field: string, value: object) => ({ object: 'whatsapp_business_account', entry: [{ id: 'WABA', changes: [{ field, value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '237696370479', phone_number_id: 'PNID' }, ...value } }] }] });
 
 describe('lecture des webhooks (RG-03, RG-04)', () => {
+  it('réactions et messages système ignorés, reçus comme envoyés', () => {
+    const reaction = { id: 'wamid.R', timestamp: '10', type: 'reaction', reaction: { message_id: 'wamid.A', emoji: '👍' } };
+    expect(lireWebhook(webhook('messages', { messages: [{ ...reaction, from: '237690112233' }, { from: '237690112233', id: 'wamid.S', timestamp: '10', type: 'system', system: {} }] }))).toEqual([]);
+    expect(lireWebhook(webhook('smb_message_echoes', { message_echoes: [{ ...reaction, to: '237690112233' }] }))).toEqual([]);
+  });
   it('message texte reçu, avec le nom de profil', () => {
     const e = lireWebhook(webhook('messages', { contacts: [{ profile: { name: 'Mme Ngo' }, wa_id: '237690112233' }], messages: [{ from: '237690112233', id: 'wamid.A', timestamp: '1762851600', type: 'text', text: { body: 'Bonjour [FB] je cherche une ménagère' } }] }));
     expect(e).toEqual([{ genre: 'message', waId: 'wamid.A', sens: 'entrant', origine: 'client', numero: '+237690112233', nomProfil: 'Mme Ngo', horodatage: new Date(1762851600_000), type: 'text', texte: 'Bonjour [FB] je cherche une ménagère', media: null }]);
