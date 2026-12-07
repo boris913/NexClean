@@ -32,6 +32,16 @@ describe('médias présentés au modèle', () => {
 });
 
 describe('contrôle avant envoi (RG-02)', () => {
+  it('montants à l’anglaise, en gras ou après la devise : reconnus, et bloqués s’ils sont inconnus', () => {
+    expect(montantsCites('our estimate is **60,000 FCFA** (12 × 5,000 FCFA)')).toEqual([60000, 5000]);
+    expect(montantsCites('FCFA 60,000 for 2 people')).toEqual([60000]);
+    expect(montantsCites('60 000 FCFA 2 personnes')).toEqual([60000]);
+    expect(controlerMessage('Around 60,000 FCFA.', AUTORISE)).toEqual({ ok: true });
+    for (const t of ['Around 80,000 FCFA.', 'Environ **80 000** FCFA.', 'FCFA 80,000', '80 000 CFA']) expect(controlerMessage(t, AUTORISE), t).toMatchObject({ ok: false });
+  });
+  it('gras converti au format WhatsApp', () => {
+    expect(avecPresentation('Environ **60 000 FCFA**.', false)).toBe('Environ *60 000 FCFA*.');
+  });
   it('critère : « 80 000 FCFA » alors que l’estimation a renvoyé 60 000 → bloqué', () => {
     expect(controlerMessage('Cela reviendrait à 80 000 FCFA environ.', AUTORISE)).toMatchObject({ ok: false, raison: expect.stringMatching(/80000/) });
     expect(controlerMessage('L’estimation indicative est de 60 000 FCFA.', AUTORISE)).toEqual({ ok: true });
