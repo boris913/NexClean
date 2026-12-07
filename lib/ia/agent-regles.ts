@@ -44,9 +44,18 @@ export function declencheurPassage(texte: string): MotifPassage | null {
   return DECLENCHEURS.find(([, re]) => re.test(t))?.[0] ?? null;
 }
 
-/** Montants en FCFA cités dans un texte (« 60 000 FCFA », « 8000 F CFA », « 15 000 francs »). */
+const NOMBRE = String.raw`(\d{1,3}(?:[\s.,]\d{3})+|\d+)`;
+const MONTANT_PUIS_DEVISE = new RegExp(String.raw`${NOMBRE}\s?(?:f\s?cfa|cfa|xaf|francs?|f)\b`, 'gi');
+/** « FCFA 60,000 », sauf si la devise suit déjà un nombre (« 60 000 FCFA 2 personnes »). */
+const DEVISE_PUIS_MONTANT = new RegExp(String.raw`(?<!\d\s?)\b(?:f\s?cfa|cfa|xaf)\s?:?\s?${NOMBRE}`, 'gi');
+
+/**
+ * Montants en FCFA cités dans un texte (« 60 000 FCFA », « 8000 F CFA », « 15 000 francs », et à
+ * l'anglaise « 60,000 FCFA », « FCFA 60,000 »), mise en gras ou en italique ignorée.
+ */
 export function montantsCites(texte: string): number[] {
-  return [...texte.matchAll(/(\d{1,3}(?:[\s.]\d{3})+|\d+)\s?(?:f\s?cfa|fcfa|xaf|francs?|f)\b/gi)].map((m) => Number(m[1]!.replace(/[\s.]/g, '')));
+  const t = texte.replace(/[*_~`]/g, '');
+  return [MONTANT_PUIS_DEVISE, DEVISE_PUIS_MONTANT].flatMap((re) => [...t.matchAll(re)]).map((m) => Number(m[1]!.replace(/[\s.,]/g, '')));
 }
 
 export interface Autorisations {
@@ -90,7 +99,9 @@ export function contenuPourAgent(m: { type: string; texte: string }): string {
 }
 
 /** RG-04 : présentation au premier message de l'agent dans la conversation. */
-export function avecPresentation(texte: string, premierMessage: boolean): string {
+export function avecPresentation(brut: string, premierMessage: boolean): string {
+  // WhatsApp : le gras s'écrit avec un seul astérisque.
+  const texte = brut.replace(/\*\*(.+?)\*\*/g, '*$1*');
   if (!premierMessage || /assistant virtuel/i.test(texte)) return texte;
   return `${PRESENTATION}\n\n${texte}`;
 }
