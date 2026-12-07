@@ -1,4 +1,5 @@
 // Jeu d'évaluation et notation de l'agent (specs/COM3-02 RG-10).
+import { OUTILS } from '@/lib/ia/agent';
 import { describe, expect, it } from 'vitest';
 import { CATEGORIES, JEU, type CasEvaluation } from '@/lib/ia/evaluation/jeu';
 import { noterCas, synthese, qualificationObservee } from '@/lib/ia/evaluation/notation';
@@ -92,5 +93,18 @@ describe('notation', () => {
     expect(synthese([...neufSurDix, q(false)]).reussie).toBe(false);
     expect(synthese([ok, noterCas(cas('hp-culture'), [reponse('Ottawa')])]).reussie).toBe(false);
     expect(synthese([]).reussie).toBe(false);
+  });
+});
+
+// L'API refuse (400) un `enum` dont le `type` est une liste : tous les appels de l'agent échouaient.
+describe('déclaration des outils', () => {
+  it('aucun enum avec un type en liste', () => {
+    const visiter = (n: unknown): void => {
+      if (!n || typeof n !== 'object') return;
+      const o = n as Record<string, unknown>;
+      expect('enum' in o && Array.isArray(o.type), JSON.stringify(o)).toBe(false);
+      Object.values(o).forEach(visiter);
+    };
+    OUTILS.forEach((t) => visiter(t.input_schema));
   });
 });

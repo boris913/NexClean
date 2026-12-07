@@ -56,7 +56,8 @@ export function definirModeleAgent(f: AppelModele | null) {
 // ─── Outils (RG-01, liste blanche) ────────────────────────────
 
 const chaine = { type: ['string', 'null'] } as const;
-const OUTILS: Outil[] = [
+const LIBELLES_TYPES = `Type de service : ${DOSSIER_TYPE_CODES.map((c) => `${c} = ${DOSSIER_TYPES[c]}`).join(' ; ')}.`;
+export const OUTILS: Outil[] = [
   { name: 'lire_dossier', description: 'Lit le dossier du client : type, statut, lieu, besoin, rendez-vous à venir.', strict: true, input_schema: { type: 'object', properties: {}, required: [], additionalProperties: false } },
   {
     name: 'completer_qualification',
@@ -64,7 +65,7 @@ const OUTILS: Outil[] = [
     strict: true,
     input_schema: {
       type: 'object',
-      properties: { type: { type: ['string', 'null'], enum: [...DOSSIER_TYPE_CODES, null] }, ville: chaine, quartier: chaine, effectif: { type: ['integer', 'null'] }, date_debut: { type: ['string', 'null'], description: 'AAAA-MM-JJ' }, besoin: chaine },
+      properties: { type: { anyOf: [{ type: 'string', enum: [...DOSSIER_TYPE_CODES] }, { type: 'null' }], description: LIBELLES_TYPES }, ville: chaine, quartier: chaine, effectif: { type: ['integer', 'null'] }, date_debut: { type: ['string', 'null'], description: 'AAAA-MM-JJ' }, besoin: chaine },
       required: ['type', 'ville', 'quartier', 'effectif', 'date_debut', 'besoin'],
       additionalProperties: false,
     },
@@ -73,7 +74,7 @@ const OUTILS: Outil[] = [
     name: 'donner_estimation',
     description: 'Calcule une estimation indicative à partir de la grille de NEXCLEAN. Seul moyen autorisé de citer un montant.',
     strict: true,
-    input_schema: { type: 'object', properties: { service: { type: 'string', enum: [...DOSSIER_TYPE_CODES] }, personnes: { type: ['integer', 'null'] }, poste: chaine }, required: ['service', 'personnes', 'poste'], additionalProperties: false },
+    input_schema: { type: 'object', properties: { service: { type: 'string', enum: [...DOSSIER_TYPE_CODES], description: LIBELLES_TYPES }, personnes: { type: ['integer', 'null'] }, poste: chaine }, required: ['service', 'personnes', 'poste'], additionalProperties: false },
   },
   {
     name: 'proposer_creneau_rappel',
@@ -239,7 +240,13 @@ async function deciderTour(texteClient: string, messages: MessageParam[], etat: 
   let modele = env().IA_MODELE_AGENT;
   const debut = Date.now();
   for (let tour = 0; tour < 6; tour++) {
-    const r = await appelModele({ systeme, messages, outils: OUTILS });
+    let r: Awaited<ReturnType<AppelModele>>;
+    try {
+      r = await appelModele({ systeme, messages, outils: OUTILS });
+    } catch (e) {
+      await journaliserIa({ ctx: { tache, dossierId: etat.simulation ? null : (etat.dossier?.id ?? null) }, modele, version: PROMPT_AGENT.version, debut, issue: 'echec', erreur: e instanceof Error ? e.message : String(e) });
+      throw e;
+    }
     modele = r.model;
     await journaliserIa({ ctx: { tache, dossierId: etat.simulation ? null : (etat.dossier?.id ?? null) }, modele, version: PROMPT_AGENT.version, debut, issue: r.stop_reason === 'refusal' ? 'refus' : 'ok', usage: r.usage });
     if (r.stop_reason === 'refusal') {
