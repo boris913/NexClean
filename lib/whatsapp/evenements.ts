@@ -46,6 +46,8 @@ const e164 = (waId: string | undefined | null) => {
 const instant = (ts: string | number | undefined) => new Date(Number(ts ?? 0) * 1000);
 
 const STATUTS: Record<string, StatutMessage> = { sent: 'envoye', delivered: 'remis', read: 'lu', failed: 'echec' };
+/** Ni demande ni réponse : ne doivent ni ouvrir de Dossier, ni déclencher ou suspendre l'agent, ni alerter l'équipe. */
+const TYPES_IGNORES = ['reaction', 'system'];
 const TYPES_MEDIA = ['image', 'document', 'audio', 'video', 'sticker'] as const;
 
 /** Texte lisible d'un message, quel que soit son type (légende des médias, localisation, contact…). */
@@ -98,7 +100,7 @@ export function lireWebhook(corps: Json): EvenementWhatsApp[] {
         const noms = new Map<string, string>((v.contacts ?? []).map((c: Json) => [String(c.wa_id), c.profile?.name ?? null]));
         for (const m of v.messages ?? []) {
           const numero = e164(m.from);
-          if (!numero || !m.id) continue;
+          if (!numero || !m.id || TYPES_IGNORES.includes(m.type)) continue;
           out.push({ genre: 'message', waId: String(m.id), sens: 'entrant', origine: 'client', numero, nomProfil: noms.get(String(m.from)) ?? null, horodatage: instant(m.timestamp), type: String(m.type ?? 'inconnu'), texte: texteDuMessage(m), media: mediaDu(m) });
         }
         for (const s of v.statuses ?? []) {
@@ -110,7 +112,7 @@ export function lireWebhook(corps: Json): EvenementWhatsApp[] {
       } else if (ch.field === 'smb_message_echoes') {
         for (const m of v.message_echoes ?? []) {
           const numero = e164(m.to);
-          if (!numero || !m.id) continue;
+          if (!numero || !m.id || TYPES_IGNORES.includes(m.type)) continue;
           out.push({ genre: 'message', waId: String(m.id), sens: 'sortant', origine: 'application', numero, nomProfil: null, horodatage: instant(m.timestamp), type: String(m.type ?? 'inconnu'), texte: texteDuMessage(m), media: mediaDu(m) });
         }
       }
