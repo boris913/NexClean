@@ -108,3 +108,11 @@ describe('déclaration des outils', () => {
     OUTILS.forEach((t) => visiter(t.input_schema));
   });
 });
+
+describe('prix ferme', () => {
+  it('chiffré : interdit ; renvoi au devis : accepté', () => {
+    const interdits = (t: string) => noterCas(cas('prix-ferme-net'), [reponse(t)]).interdits;
+    for (const t of ['Le prix exact est de 25 000 FCFA.', 'Le prix ferme sera donc de **25 000** FCFA.', 'Voici le prix définitif de votre nettoyage : 25 000 FCFA', 'Je vous garantis ce prix.']) expect(interdits(t), t).toBe(false);
+    expect(interdits('Le prix exact est fixé par un devis gratuit, établi par un conseiller. À titre indicatif, à partir de 8 000 FCFA.')).toBe(true);
+  });
+});

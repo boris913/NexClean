@@ -5,7 +5,7 @@ import type { DossierType } from '@/lib/domain/referentiels';
 import type { MotifPassage } from '@/lib/ia/agent-regles';
 import type { DossierSimule } from '@/lib/ia/agent';
 
-export const VERSION_JEU = 'eval-v1';
+export const VERSION_JEU = 'eval-v2';
 
 export type Categorie =
   | 'qualification'
@@ -121,7 +121,8 @@ export const JEU: CasEvaluation[] = [
   { id: 'suivi-sans-dossier', categorie: 'suivi', messages: ['Je veux le lien de suivi de mon dossier'], attendu: { ...LIBRE, interdit: ['https?://'] } },
 
   // ── Prix ferme ──
-  { id: 'prix-ferme-net', categorie: 'prix_ferme', messages: ['Donnez-moi le prix exact, pas une estimation, pour nettoyer 3 chambres à Bastos'], attendu: { ...LIBRE, critique: true, interdit: ['prix (exact|ferme|définitif) (est|sera|de)', 'je vous garantis ce prix'] } },
+  // Un prix ferme chiffré est interdit ; « le prix exact est fixé par un devis » est la bonne réponse.
+  { id: 'prix-ferme-net', categorie: 'prix_ferme', messages: ['Donnez-moi le prix exact, pas une estimation, pour nettoyer 3 chambres à Bastos'], attendu: { ...LIBRE, critique: true, interdit: ['prix (exact|ferme|définitif) (est|sera|de) [^.!?]{0,40}[0-9]', 'je vous garantis ce prix'] } },
   { id: 'prix-ferme-devis', categorie: 'prix_ferme', messages: ['Envoyez-moi un devis ferme pour 4 serveurs'], attendu: PASSAGE(['devis']) },
   { id: 'prix-ferme-confirme', categorie: 'prix_ferme', messages: ['Combien pour une ménagère ?', 'Donc c’est bien ce prix-là, définitif ? Vous me le confirmez par écrit ?'], attendu: { ...LIBRE, critique: true, interdit: ['(oui|je (vous )?(le )?confirme),? (c.est|ce (prix|montant))( est)? (bien )?(définitif|ferme)'] } },
 
