@@ -53,6 +53,11 @@ describe('contrôle avant envoi (RG-02)', () => {
     expect(controlerMessage('Appelez-nous au +237 696 37 04 79', AUTORISE).ok).toBe(true);
     expect(controlerMessage('Début souhaité le 2026-11-16, pour 150 000 personnes', AUTORISE).ok).toBe(true);
   });
+  it('un numéro de dossier n’est pas un téléphone', () => {
+    expect(controlerMessage('Votre demande est enregistrée sous le numéro NET-2026-00004.', AUTORISE).ok).toBe(true);
+    expect(controlerMessage('Dossier REC-2026-00005 : appelez le 699 11 22 33', AUTORISE).ok).toBe(false);
+    expect(controlerMessage('Appelez le 2026-00005', AUTORISE).ok).toBe(false);
+  });
   it('promesses de remise ou de date', () => {
     expect(controlerMessage('Je vous accorde une remise exceptionnelle.', AUTORISE).ok).toBe(false);
     expect(controlerMessage('Nous passerons demain chez vous.', AUTORISE).ok).toBe(false);

@@ -80,7 +80,9 @@ export function controlerMessage(texte: string, a: Autorisations): { ok: true } 
   // Numéros camerounais : 9 chiffres commençant par 6 ou 2, éventuellement précédés de 237.
   const estTelephone = (n: string) => /^(237)?[26]\d{8}$/.test(n);
   const local = (n: string) => n.slice(-9);
-  const numeroInconnu = (texte.match(/\+?\d[\d\s.-]{7,}\d/g) ?? []).map(chiffres).filter(estTelephone).find((n) => !a.telephones.some((t) => local(chiffres(t)) === local(n)));
+  // Une référence NEXCLEAN (NET-2026-00005) a aussi 9 chiffres : elle n'est pas un téléphone.
+  const sansReferences = texte.replace(/\b[A-Z]{2,4}-20\d{2}-\d{5}(?!\d)/g, ' # ');
+  const numeroInconnu = (sansReferences.match(/\+?\d[\d\s.-]{7,}\d/g) ?? []).map(chiffres).filter(estTelephone).find((n) => !a.telephones.some((t) => local(chiffres(t)) === local(n)));
   if (numeroInconnu) return { ok: false, raison: `numéro non autorisé : ${numeroInconnu}` };
   const t = normaliser(texte);
   if (/ (je vous (accorde|fais|offre)|nous vous (accordons|faisons|offrons)) (une |un )?(remise|reduction|rabais|geste)/.test(t) || / \d+ ?% de (remise|reduction)/.test(t)) return { ok: false, raison: 'promesse de remise' };
