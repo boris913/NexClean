@@ -40,7 +40,10 @@ export type EvenementWhatsApp = MessageNormalise | StatutNormalise;
 type Json = any;
 
 const e164 = (waId: string | undefined | null) => {
-  const chiffres = String(waId ?? '').replace(/\D/g, '');
+  const recus = String(waId ?? '').replace(/\D/g, '');
+  // Comptes camerounais antérieurs à la numérotation à 9 chiffres (2014) : WhatsApp garde le mobile
+  // sans son « 6 » initial (2379xxxxxxx). On le rétablit, sinon l'ouverture du Dossier échoue.
+  const chiffres = recus.replace(/^237([5-9]\d{7})$/, '2376$1');
   return chiffres.length >= 8 ? `+${chiffres}` : null;
 };
 const instant = (ts: string | number | undefined) => new Date(Number(ts ?? 0) * 1000);

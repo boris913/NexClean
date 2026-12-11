@@ -31,6 +31,15 @@ describe('lecture des webhooks (RG-03, RG-04)', () => {
     expect(e).toEqual([{ genre: 'message', waId: 'wamid.A', sens: 'entrant', origine: 'client', numero: '+237690112233', nomProfil: 'Mme Ngo', horodatage: new Date(1762851600_000), type: 'text', texte: 'Bonjour [FB] je cherche une ménagère', media: null }]);
   });
 
+  it('ancien format camerounais : le « 6 » du mobile est rétabli, reçu comme envoyé', () => {
+    const texte = { timestamp: '1', type: 'text', text: { body: 'Bonjour' } };
+    const numeros = (field: string, value: object) => lireWebhook(webhook(field, value)).map((x) => x.genre === 'message' && [x.numero, x.nomProfil]);
+    expect(numeros('messages', { contacts: [{ profile: { name: 'Mme Ngo' }, wa_id: '23790112233' }], messages: [{ ...texte, from: '23790112233', id: 'wamid.O' }] })).toEqual([['+237690112233', 'Mme Ngo']]);
+    expect(numeros('smb_message_echoes', { message_echoes: [{ ...texte, to: '23790112233', id: 'wamid.P' }] })).toEqual([['+237690112233', null]]);
+    // Numéros étrangers et camerounais actuels inchangés.
+    expect(numeros('messages', { messages: [{ ...texte, from: '33790112233', id: 'wamid.Q' }, { ...texte, from: '237222112233', id: 'wamid.T' }] })).toEqual([['+33790112233', null], ['+237222112233', null]]);
+  });
+
   it('médias : image avec légende, document, note vocale', () => {
     const e = lireWebhook(webhook('messages', { messages: [
       { from: '237690112233', id: 'wamid.I', timestamp: '1', type: 'image', image: { id: 'MEDIA1', mime_type: 'image/jpeg', caption: 'Le salon' } },
