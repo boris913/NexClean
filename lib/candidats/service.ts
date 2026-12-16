@@ -538,6 +538,18 @@ async function pseudonymiserTraces(tx: Tx, candidatId: number, prenom: string, n
     .where(or(eq(n.lien, lienFicheCandidat(candidatId)), dossiers.length ? inArray(n.dossierId, dossiers) : undefined));
 }
 
+/** Conversation WhatsApp du candidat (COM2-02 RG-11) : messages et fil supprimés ; renvoie les médias à effacer du stockage. */
+async function effacerConversations(tx: Tx, candidatId: number): Promise<{ cle: string }[]> {
+  const conversations = await tx.select({ id: schema.conversation.id }).from(schema.conversation).where(eq(schema.conversation.candidatId, candidatId));
+  const ids = conversations.map((x) => x.id);
+  if (!ids.length) return [];
+  const messages = await tx.delete(schema.messageWhatsapp).where(inArray(schema.messageWhatsapp.conversationId, ids)).returning({ media: schema.messageWhatsapp.media });
+  await tx.delete(schema.evenementAgent).where(inArray(schema.evenementAgent.conversationId, ids));
+  await tx.delete(schema.notification).where(inArray(schema.notification.lien, ids.map((id) => `/admin/messagerie/${id}`)));
+  await tx.delete(schema.conversation).where(inArray(schema.conversation.id, ids));
+  return messages.flatMap((m) => (m.media?.cle ? [{ cle: m.media.cle }] : []));
+}
+
 /**
  * Motif de l'effacement : suppression demandée par le candidat (MVP2-01 RG-15..18) ou
  * anonymisation après 24 mois d'inactivité sans réponse à la relance (POST-04 RG-05).
@@ -546,7 +558,7 @@ export type MotifEffacement = 'demande' | 'inactivite';
 
 /**
  * Efface les données d'un candidat. Profil, expériences, documents (en base puis sur le
- * stockage), consentements, sessions, jetons et notifications du candidat sont supprimés ; il ne
+ * stockage), consentements, sessions, jetons, notifications et conversation WhatsApp sont supprimés ; il ne
  * reste qu'un pseudonyme (« Candidat #8F3A ») pour les Propositions et Placements conservés
  * (MVP2-03, cas limites). Les captures d'accord WhatsApp et preuves de placement sont des pièces
  * de preuve conservées ; ni les Propositions ni les Placements ne recopient de coordonnées du
@@ -582,6 +594,7 @@ export async function effacerDonneesCandidat(
       await tx.update(schema.candidature).set({ motivation: null }).where(eq(schema.candidature.candidatId, c.id));
     }
     await tx.delete(schema.notificationCandidat).where(eq(schema.notificationCandidat.candidatId, c.id));
+    const medias = await effacerConversations(tx, c.id);
     await pseudonymiserTraces(tx, c.id, c.prenom, c.nom);
     await tx
       .update(schema.candidat)
@@ -623,7 +636,7 @@ export async function effacerDonneesCandidat(
         : { acteurType: 'systeme', action: 'candidat.anonymise', objetType: 'candidat', objetId: c.id, details: { motif: 'inactivite', documents: docs.length } },
       tx,
     );
-    return docs;
+    return [...docs, ...medias];
   });
   if (!documents) return false;
   for (const d of documents) await getStockage().supprimer(d.cle);

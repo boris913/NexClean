@@ -35,7 +35,16 @@ export async function noterWhatsApp(id: number, modele: string, texte: string) {
   return executer(async () => {
     await fiche.noterWhatsAppCandidat(id, modele, texte, await acteur());
     rafraichir(id);
-    return 'Message noté au journal.';
+    return 'Message préparé et noté au journal. Il ne part que si vous appuyez sur Envoyer dans WhatsApp.';
+  });
+}
+
+/** COM2-02 RG-11 : envoi réel par l'API WhatsApp. */
+export async function envoyerWhatsApp(id: number, modele: string, texte: string) {
+  return executer(async () => {
+    await fiche.envoyerWhatsAppCandidat(id, modele, texte, await acteur());
+    rafraichir(id);
+    return 'Message envoyé au candidat. Sa remise s’affiche dans l’historique.';
   });
 }
 

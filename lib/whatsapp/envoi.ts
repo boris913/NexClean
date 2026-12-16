@@ -1,7 +1,7 @@
 // WhatsApp Cloud API, envoi (specs/COM2-02) : réponses du Back-Office, modèles Meta, réponses
 // automatiques, STOP et consentement, note de qualité. Sans configuration complète (jeton + numéro),
 // rien n'est envoyé : l'interface propose le repli wa.me (ADR 0005).
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb, schema } from '@/lib/db';
 import { env } from '@/lib/env';
 import { journaliser } from '@/lib/audit';
@@ -14,8 +14,8 @@ import { idsDirection, notifier } from '@/lib/notifications';
 import { couverturePublique } from '@/lib/geo/service';
 import { services } from '@/content/services-data';
 import { contexteDossier } from '@/lib/modeles/service';
-import { rendreMessage, type Variable } from '@/lib/modeles/variables';
-import { automateSuspendu, contientPrix, doitAccuser, estStop, fenetreOuverte, libelleHoraires, libelleOuverture, marketingAutorise, ouverture, remplir, reponseRapide } from './automate';
+import { rendreMessage, type ContexteMessage, type Variable } from '@/lib/modeles/variables';
+import { automateSuspendu, contientPrix, doitAccuser, estStop, FENETRE_SERVICE_MS, fenetreOuverte, libelleHoraires, libelleOuverture, marketingAutorise, ouverture, remplir, reponseRapide } from './automate';
 
 const JOUR_MS = 24 * 60 * 60 * 1000;
 type Acteur = Demandeur & { ip?: string | null; nom?: string };
@@ -329,6 +329,71 @@ export async function envoyerAuClient(
     console.error('[whatsapp] envoi au client', p.dossierId, e);
     return { statut: 'echec', raison: e instanceof Error ? e.message : String(e) };
   }
+}
+
+// ─── Envoi à un candidat, depuis sa fiche (COM2-02 RG-11) ─────
+
+/** État du canal pour un numéro : envoi configuré, et fin de la fenêtre de texte libre si elle est ouverte. */
+export async function etatEnvoi(numero: string, maintenant = new Date()): Promise<{ actif: boolean; finFenetre: Date | null }> {
+  const [c] = await getDb().select({ dernierEntrantLe: schema.conversation.dernierEntrantLe }).from(schema.conversation).where(eq(schema.conversation.numero, numero));
+  const entrant = c?.dernierEntrantLe ?? null;
+  return { actif: envoiActif(), finFenetre: entrant && fenetreOuverte(entrant, maintenant) ? new Date(entrant.getTime() + FENETRE_SERVICE_MS) : null };
+}
+
+/**
+ * Envoie un message à un candidat, l'appelant ayant vérifié les droits et l'état du compte.
+ * Dans la fenêtre de 24 h : le texte tel quel. Au-delà : le modèle Meta approuvé `nomModele`, à
+ * condition que le texte soit celui du modèle (Meta n'envoie que le texte approuvé : un message
+ * modifié ne doit pas être remplacé en silence). `masquer` s'applique au texte conservé.
+ */
+export async function envoyerAuCandidat(
+  p: { numero: string; candidatId: number; texte: string; nomModele: string; ctx: ContexteMessage; masquer: (texte: string) => string },
+  a: Acteur,
+  maintenant = new Date(),
+): Promise<{ waId: string; modeleMeta: string | null }> {
+  const db = getDb();
+  const repli = lienWaMe(p.numero, p.texte);
+  if (!envoiActif()) throw new ErreurEnvoi('L’envoi WhatsApp depuis le Back-Office n’est pas encore activé.', repli);
+  const [existante] = await db.select().from(schema.conversation).where(eq(schema.conversation.numero, p.numero));
+
+  let contenu: Contenu;
+  let modele: { metaNom: string; categorie: 'utility' | 'marketing' | 'authentication' } | null = null;
+  if (fenetreOuverte(existante?.dernierEntrantLe ?? null, maintenant)) {
+    contenu = { type: 'text', text: { body: p.texte, preview_url: true } };
+  } else {
+    const [m] = await db.select().from(schema.modeleMessage).where(and(eq(schema.modeleMessage.nom, p.nomModele), eq(schema.modeleMessage.actif, true)));
+    if (!m?.metaNom || m.metaStatut !== 'APPROVED') throw new ErreurEnvoi('Le candidat n’a pas écrit sur WhatsApp depuis 24 h : seul un modèle approuvé par Meta peut être envoyé.', repli);
+    if (rendreMessage(m.texte, p.ctx).trim() !== p.texte) throw new ErreurEnvoi('Le candidat n’a pas écrit sur WhatsApp depuis 24 h : le modèle doit être envoyé sans modification.', repli);
+    const categorie = (m.metaCategorie?.toLowerCase() ?? 'utility') as 'utility' | 'marketing' | 'authentication';
+    if (categorie === 'marketing') await verifierMarketing(p.numero, existante?.id ?? 0, maintenant);
+    const params = m.metaParametres.map((v) => ({ type: 'text', text: (p.ctx[v as Variable] ?? '').slice(0, 1000) || '-' }));
+    contenu = { type: 'template', template: { name: m.metaNom, language: { code: m.metaLangue }, ...(params.length ? { components: [{ type: 'body', parameters: params }] } : {}) } };
+    modele = { metaNom: m.metaNom, categorie };
+  }
+
+  let waId: string;
+  try {
+    waId = await posterMessage(p.numero, contenu);
+  } catch (e) {
+    throw new ErreurEnvoi(`Échec de l’envoi (${e instanceof Error ? e.message : e}).`, repli);
+  }
+  // La conversation porte le candidat : sa réponse n'ouvrira pas de Dossier client (COM2-01 §5).
+  await db.insert(schema.conversation).values({ numero: p.numero, candidatId: p.candidatId }).onConflictDoNothing({ target: schema.conversation.numero });
+  await db
+    .update(schema.conversation)
+    .set({ candidatId: p.candidatId })
+    .where(and(eq(schema.conversation.numero, p.numero), isNull(schema.conversation.candidatId), isNull(schema.conversation.clientId), isNull(schema.conversation.dossierId)));
+  const [conv] = await db.select({ id: schema.conversation.id }).from(schema.conversation).where(eq(schema.conversation.numero, p.numero));
+  // Jamais consigné sur un Dossier, même si ce numéro est aussi celui d'un client.
+  await enregistrerSortant({ id: conv!.id, dossierId: null }, { waId, texte: p.masquer(p.texte), auteurId: a.id, automatique: false, modele: modele?.metaNom, categorie: modele?.categorie }, maintenant);
+  return { waId, modeleMeta: modele?.metaNom ?? null };
+}
+
+/** Statut de remise (Meta) des messages envoyés, par identifiant WhatsApp. */
+export async function statutsMessages(waIds: string[]) {
+  if (!waIds.length) return new Map<string, { statut: 'envoye' | 'remis' | 'lu' | 'echec' | null; erreur: string | null }>();
+  const lignes = await getDb().select({ waId: schema.messageWhatsapp.waId, statut: schema.messageWhatsapp.statut, erreur: schema.messageWhatsapp.erreur }).from(schema.messageWhatsapp).where(inArray(schema.messageWhatsapp.waId, waIds));
+  return new Map(lignes.map((l) => [l.waId, { statut: l.statut, erreur: l.erreur }]));
 }
 
 // ─── Documents (COM2-02 RG-01) ────────────────────────────────
