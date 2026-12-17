@@ -17,7 +17,7 @@ import { expirerDevis } from '@/lib/devis/service';
 import { relancerSoldesImpayes } from '@/lib/encaissements/regularisation';
 import { rappelerRendezVous } from '@/lib/rendezvous/service';
 import { genererRapportsHebdomadaires } from '@/lib/commercial/rapport-service';
-import { alerterConversationsNonTraitees, purgerWebhooks, telechargerMediasEnAttente, traiterWebhooksEnAttente } from '@/lib/whatsapp/reception';
+import { alerterConversationsNonTraitees, importerHistorique, purgerWebhooks, telechargerMediasEnAttente, traiterWebhooksEnAttente } from '@/lib/whatsapp/reception';
 import { synchroniserModeles, synchroniserQualite } from '@/lib/whatsapp/envoi';
 import { qualifierEnAttente } from '@/lib/ia/copilote';
 import { iaActive } from '@/lib/ia/client';
@@ -126,6 +126,11 @@ export async function executerTaches(maintenant = new Date()) {
     webhooks: await traiterWebhooksEnAttente(200, maintenant),
     medias: await telechargerMediasEnAttente(50),
     nonTraitees: await alerterConversationsNonTraitees(maintenant),
+    // RG-12 : historique synchronisé au raccordement, importé avant la purge (jamais bloquant).
+    historique: await importerHistorique(maintenant).catch((e) => {
+      console.error('[whatsapp] import de l’historique', e);
+      return null;
+    }),
     webhooksPurges: await purgerWebhooks(maintenant),
     modeles: 0,
     qualite: null as string | null,

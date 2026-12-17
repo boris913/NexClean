@@ -39,7 +39,7 @@ export type EvenementWhatsApp = MessageNormalise | StatutNormalise;
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
 
-const e164 = (waId: string | undefined | null) => {
+export const e164 = (waId: string | undefined | null) => {
   const recus = String(waId ?? '').replace(/\D/g, '');
   // Comptes camerounais antérieurs à la numérotation à 9 chiffres (2014) : WhatsApp garde le mobile
   // sans son « 6 » initial (2379xxxxxxx). On le rétablit, sinon l'ouverture du Dossier échoue.
@@ -50,7 +50,7 @@ const instant = (ts: string | number | undefined) => new Date(Number(ts ?? 0) * 
 
 const STATUTS: Record<string, StatutMessage> = { sent: 'envoye', delivered: 'remis', read: 'lu', failed: 'echec' };
 /** Ni demande ni réponse : ne doivent ni ouvrir de Dossier, ni déclencher ou suspendre l'agent, ni alerter l'équipe. */
-const TYPES_IGNORES = ['reaction', 'system'];
+export const TYPES_IGNORES = ['reaction', 'system'];
 const TYPES_MEDIA = ['image', 'document', 'audio', 'video', 'sticker'] as const;
 
 /** Texte lisible d'un message, quel que soit son type (légende des médias, localisation, contact…). */
@@ -86,7 +86,7 @@ export function texteDuMessage(m: Json): string {
   }
 }
 
-function mediaDu(m: Json): MediaRecu | null {
+export function mediaDu(m: Json): MediaRecu | null {
   if (!TYPES_MEDIA.includes(m?.type)) return null;
   const x = m[m.type];
   return x?.id ? { mediaId: String(x.id), mime: x.mime_type ?? null, nom: x.filename ?? null } : null;

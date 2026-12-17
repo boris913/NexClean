@@ -542,7 +542,7 @@ async function pseudonymiserTraces(tx: Tx, candidatId: number, prenom: string, n
  * Conversation WhatsApp du candidat (COM2-02 RG-11) : messages et fil supprimés ; renvoie les médias à effacer du stockage.
  * Les corps bruts déjà traités qui citent un de ses numéros (COM2-01 RG-02) sont supprimés aussi, sans
  * attendre leur purge à 30 jours. Restent ceux encore en attente de traitement, et l'historique synchronisé
- * au raccordement : un même corps y porte les messages d'autres personnes.
+ * au raccordement pas encore importé (COM2-01 RG-12) : un même corps y porte les messages d'autres personnes.
  */
 async function effacerConversations(tx: Tx, candidatId: number): Promise<{ cle: string }[]> {
   const conversations = await tx.select({ id: schema.conversation.id, numero: schema.conversation.numero }).from(schema.conversation).where(eq(schema.conversation.candidatId, candidatId));
@@ -552,7 +552,7 @@ async function effacerConversations(tx: Tx, candidatId: number): Promise<{ cle: 
   // Meta écrit les numéros sans « + », entre guillemets (« "wa_id":"2376…" ») : pas de faux positif sur un préfixe.
   if (numeros.length) {
     const { synchronisationNonImportee } = await import('@/lib/whatsapp/reception');
-    await tx.delete(w).where(and(sql`${w.traiteLe} is not null`, not(synchronisationNonImportee(w.corps)), or(...numeros.map((n) => sql`position(${`"${n}"`} in ${w.corps}::text) > 0`))));
+    await tx.delete(w).where(and(sql`${w.traiteLe} is not null`, not(synchronisationNonImportee()), or(...numeros.map((n) => sql`position(${`"${n}"`} in ${w.corps}::text) > 0`))));
   }
   const ids = conversations.map((x) => x.id);
   if (!ids.length) return [];

@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { signatureValide, signer } from '@/lib/whatsapp/signature';
 import { lireWebhook, texteDuMessage } from '@/lib/whatsapp/evenements';
+import { lireHistorique } from '@/lib/whatsapp/historique';
 import { lieuProbable, posteProbable, typeProbable } from '@/lib/whatsapp/qualification';
 
 const SECRET = 'secret-application-meta-test';
@@ -81,6 +82,59 @@ describe('lecture des webhooks (RG-03, RG-04)', () => {
     expect(lireWebhook({ object: 'page', entry: [] })).toEqual([]);
     expect(lireWebhook(webhook('account_update', {}))).toEqual([]);
     expect(lireWebhook(null)).toEqual([]);
+  });
+});
+
+describe('historique synchronisé au raccordement (RG-12)', () => {
+  // Structure de la référence Meta « history » (coexistence).
+  const historique = (morceaux: object[], messages?: object[]) => ({
+    object: 'whatsapp_business_account',
+    entry: [{ id: 'WABA', changes: [{ field: 'history', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '237696370479', phone_number_id: 'PNID' }, history: morceaux, ...(messages ? { messages } : {}) } }] }],
+  });
+
+  it('fils par correspondant : sens selon « from », statut des messages envoyés, pièces jointes en attente', () => {
+    const h = lireHistorique(
+      historique([
+        {
+          metadata: { phase: 1, chunk_order: 2, progress: 40 },
+          threads: [
+            {
+              id: '237690000001',
+              context: { wa_id: '237690000001', user_id: 'US.1' },
+              messages: [
+                { from: '237690000001', from_user_id: 'US.1', id: 'wamid.A', timestamp: '1762851600', type: 'text', text: { body: 'Bonjour' }, history_context: { status: 'READ' } },
+                { from: '237696370479', id: 'wamid.B', timestamp: '1762851700', type: 'text', text: { body: 'Bonjour Madame' }, history_context: { status: 'PLAYED' } },
+                { from: '237696370479', id: 'wamid.C', timestamp: '1762851800', type: 'media_placeholder', history_context: { status: 'DELIVERED' } },
+                { from: '237690000001', id: 'wamid.D', timestamp: '1762851900', type: 'reaction', reaction: { emoji: '👍' } },
+              ],
+            },
+            // Fil sans numéro (identifiant WhatsApp seul) : ignoré ; message sans « from » : du correspondant.
+            { context: { user_id: 'US.2' }, messages: [{ from_user_id: 'US.2', id: 'wamid.E', timestamp: '1762851600', type: 'text', text: { body: 'x' } }] },
+            { id: '23769000000', messages: [{ id: 'wamid.F', timestamp: '1762851600', type: 'text', text: { body: 'ancien numéro' } }] },
+          ],
+        },
+      ]),
+    );
+    expect(h.messages.map((m) => [m.waId, m.sens, m.numero, m.statut])).toEqual([
+      ['wamid.A', 'entrant', '+237690000001', null],
+      ['wamid.B', 'sortant', '+237690000001', 'lu'],
+      ['wamid.C', 'sortant', '+237690000001', 'remis'],
+      ['wamid.F', 'entrant', '+237669000000', null],
+    ]);
+    expect(h.messages[0]).toMatchObject({ texte: 'Bonjour', type: 'text', horodatage: new Date(1762851600 * 1000), media: null });
+    expect(h.messages[2]!.texte).toBe('Pièce jointe (contenu non transmis par l’historique)');
+    expect(h.erreurs).toEqual([]);
+  });
+
+  it('pièce jointe transmise après coup, historique refusé, autres webhooks ignorés', () => {
+    const suite = lireHistorique(historique([], [{ from: '237690000001', id: 'wamid.C', timestamp: '1762851800', type: 'image', image: { id: 'MEDIA1', mime_type: 'image/jpeg', caption: 'Facture' } }]));
+    expect(suite.medias).toEqual([{ waId: 'wamid.C', type: 'image', texte: 'Facture', media: { mediaId: 'MEDIA1', mime: 'image/jpeg', nom: null } }]);
+    const refus = lireHistorique(historique([{ errors: [{ code: 2593109, title: 'History sync is turned off by the business from the WhatsApp Business App' }] }]));
+    expect(refus).toEqual({ messages: [], medias: [], erreurs: ['2593109 History sync is turned off by the business from the WhatsApp Business App'] });
+    const messages = { object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: { messages: [{ from: '237690000001', id: 'wamid.X', timestamp: '1', type: 'text', text: { body: 'x' } }] } }] }] };
+    expect(lireHistorique(messages)).toEqual({ messages: [], medias: [], erreurs: [] });
+    // Et la lecture normale ignore l'historique.
+    expect(lireWebhook(historique([{ threads: [{ id: '237690000001', messages: [{ id: 'wamid.Y', timestamp: '1', type: 'text', text: { body: 'x' } }] }] }]))).toEqual([]);
   });
 });
 

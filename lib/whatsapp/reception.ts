@@ -16,6 +16,7 @@ import { getStockage, nouvelleCle } from '@/lib/fichiers/stockage';
 import type { MediaWhatsapp } from '@/lib/db/schema/whatsapp';
 import { lireWebhook, type MessageNormalise, type StatutNormalise } from './evenements';
 import { lieuProbable, posteProbable, typeProbable } from './qualification';
+import { lireHistorique } from './historique';
 
 export const MAX_ESSAIS = 3;
 /** Même limite que le reste du système (ADR 0003). */
@@ -75,14 +76,19 @@ export async function traiterWebhooksEnAttente(limite = 50, maintenant = new Dat
  * RG-02 : un corps brut ne sert qu'au traitement (et à la reprise). Il est supprimé 30 jours après
  * sa réception une fois traité, ou abandonné après 3 essais : les messages, eux, sont en base, et
  * les numéros, noms de profil et textes des corps bruts ne restent pas indéfiniment.
- * Sauf l'historique et les contacts synchronisés au raccordement (coexistence) : pas encore importés,
- * le corps brut en est la seule copie.
+ * Sauf, tant qu'ils ne sont pas importés, l'historique (RG-12) et les contacts synchronisés au
+ * raccordement (coexistence) : le corps brut en est la seule copie.
  */
 export const JOURS_CONSERVATION_WEBHOOKS = 30;
-const CHAMPS_NON_IMPORTES = ['history', 'smb_app_state_sync'] as const;
-/** Corps portant un historique ou des contacts synchronisés (gardés tant qu'ils ne sont pas importés). */
-export const synchronisationNonImportee = (corps: typeof schema.webhookWhatsapp.corps) =>
-  or(...CHAMPS_NON_IMPORTES.map((field) => sql`${corps} @> ${JSON.stringify({ entry: [{ changes: [{ field }] }] })}::jsonb`))!;
+export const ACTION_HISTORIQUE_IMPORTE = 'whatsapp.historique_importe';
+const champ = (field: string) => sql`${schema.webhookWhatsapp.corps} @> ${JSON.stringify({ entry: [{ changes: [{ field }] }] })}::jsonb`;
+/** Webhook d'historique déjà importé : marqué dans le journal (pas de colonne dédiée). */
+const historiqueImporte = () => {
+  const j = schema.journalAudit;
+  return sql`exists (select 1 from ${j} where ${j.action} = ${ACTION_HISTORIQUE_IMPORTE} and ${j.objetType} = 'webhook_whatsapp' and ${j.objetId} = ${schema.webhookWhatsapp.id}::text)`;
+};
+/** Corps portant un historique pas encore importé, ou des contacts synchronisés (jamais importés). */
+export const synchronisationNonImportee = () => or(champ('smb_app_state_sync'), and(champ('history'), not(historiqueImporte())))!;
 
 export async function purgerWebhooks(maintenant = new Date(), limite = 5000): Promise<number> {
   const db = getDb();
@@ -91,12 +97,133 @@ export async function purgerWebhooks(maintenant = new Date(), limite = 5000): Pr
   const anciens = db
     .select({ id: w.id })
     .from(w)
-    .where(and(lt(w.recuLe, avant), or(sql`${w.traiteLe} is not null`, sql`${w.essais} >= ${MAX_ESSAIS}`), not(synchronisationNonImportee(w.corps))))
+    .where(and(lt(w.recuLe, avant), or(sql`${w.traiteLe} is not null`, sql`${w.essais} >= ${MAX_ESSAIS}`), not(synchronisationNonImportee())))
     .orderBy(w.id)
     .limit(limite);
   const n = (await db.delete(w).where(inArray(w.id, anciens)).returning({ id: w.id })).length;
   if (n) await journaliser({ acteurType: 'systeme', action: 'whatsapp.webhooks_purges', details: { nombre: n, avant: avant.toISOString() } });
   return n;
+}
+
+// ─── Historique synchronisé au raccordement (RG-12) ──────────
+
+type Tx = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
+
+/**
+ * RG-12 : importe dans les conversations l'historique synchronisé au raccordement (coexistence),
+ * pour les seuls numéros déjà connus : conversation existante, candidat ou client. Les autres fils
+ * (contacts personnels du téléphone, inconnus) ne sont pas importés ; leur corps brut est purgé à
+ * 30 jours (RG-02). Messages passés : aucun Dossier ouvert, aucune réponse automatique, pas d'agent,
+ * pas d'événement dans l'historique des dossiers. Les dates de dernier message reçu et envoyé de la
+ * conversation avancent si l'historique est plus récent (fenêtre de 24 h, ordre de la Messagerie).
+ * Idempotent (wamid) ; chaque webhook importé est marqué dans le journal.
+ */
+export async function importerHistorique(maintenant = new Date(), limite = 10): Promise<{ webhooks: number; messages: number }> {
+  const db = getDb();
+  const w = schema.webhookWhatsapp;
+  const lignes = await db.select({ id: w.id }).from(w).where(and(champ('history'), not(historiqueImporte()))).orderBy(w.id).limit(limite);
+  const bilan = { webhooks: 0, messages: 0 };
+  for (const { id } of lignes) {
+    const n = await db.transaction(async (tx) => {
+      // Exécutions concurrentes : la ligne verrouillée par l'une est sautée par l'autre.
+      const [l] = await tx.select({ corps: w.corps }).from(w).where(and(eq(w.id, id), not(historiqueImporte()))).for('update', { skipLocked: true });
+      if (!l) return null;
+      const h = lireHistorique(l.corps);
+      const conversations = await conversationsConnues(tx, [...new Set(h.messages.map((m) => m.numero))]);
+      let importes = 0;
+      for (const [numero, conversationId] of conversations) {
+        const messages = h.messages.filter((m) => m.numero === numero);
+        const inseres: { sens: 'entrant' | 'sortant'; horodatage: Date }[] = [];
+        // Par lots : un morceau d'historique peut porter des milliers de messages (limite de paramètres).
+        for (let i = 0; i < messages.length; i += 500) {
+          const lot = await tx
+            .insert(schema.messageWhatsapp)
+            .values(
+              messages.slice(i, i + 500).map((m) => ({
+                conversationId,
+                waId: m.waId,
+                sens: m.sens,
+                origine: m.sens === 'entrant' ? ('client' as const) : ('application' as const),
+                type: m.type,
+                texte: m.texte,
+                media: m.media ? { ...m.media, cle: null, essais: 0 } : null,
+                horodatage: m.horodatage,
+                statut: m.statut,
+                recuLe: maintenant,
+              })),
+            )
+            .onConflictDoNothing({ target: schema.messageWhatsapp.waId })
+            .returning({ sens: schema.messageWhatsapp.sens, horodatage: schema.messageWhatsapp.horodatage });
+          inseres.push(...lot);
+        }
+        importes += inseres.length;
+        const dernier = (sens: 'entrant' | 'sortant') => inseres.filter((m) => m.sens === sens).reduce<Date | null>((a, m) => (!a || m.horodatage > a ? m.horodatage : a), null);
+        const [entrant, sortant] = [dernier('entrant'), dernier('sortant')];
+        const c = schema.conversation;
+        if (entrant || sortant)
+          await tx
+            .update(c)
+            .set({
+              ...(entrant ? { dernierEntrantLe: sql`greatest(${c.dernierEntrantLe}, ${entrant.toISOString()}::timestamptz)` } : {}),
+              ...(sortant ? { dernierSortantLe: sql`greatest(${c.dernierSortantLe}, ${sortant.toISOString()}::timestamptz)` } : {}),
+            })
+            .where(eq(c.id, conversationId));
+      }
+      // Pièces jointes transmises après coup : complètent le message `media_placeholder` déjà importé.
+      const mw = schema.messageWhatsapp;
+      for (const x of h.medias) {
+        const r = await tx
+          .update(mw)
+          .set({ type: x.type, texte: x.texte, media: x.media ? { ...x.media, cle: null, essais: 0 } : null })
+          .where(and(eq(mw.waId, x.waId), eq(mw.type, 'media_placeholder')))
+          .returning({ id: mw.id });
+        importes += r.length;
+      }
+      const tous = new Set(h.messages.map((m) => m.numero)).size;
+      await journaliser(
+        {
+          acteurType: 'systeme',
+          action: ACTION_HISTORIQUE_IMPORTE,
+          objetType: 'webhook_whatsapp',
+          objetId: id,
+          details: { messages: importes, numerosImportes: conversations.size, numerosIgnores: tous - conversations.size, ...(h.erreurs.length ? { erreurs: h.erreurs } : {}) },
+        },
+        tx,
+      );
+      return importes;
+    });
+    if (n === null) continue;
+    bilan.webhooks++;
+    bilan.messages += n;
+  }
+  return bilan;
+}
+
+/** Conversation (créée au besoin) de chaque numéro connu : conversation existante, candidat ou client. */
+async function conversationsConnues(tx: Tx, numeros: string[]): Promise<Map<string, number>> {
+  const r = new Map<string, number>();
+  if (!numeros.length) return r;
+  const c = schema.conversation;
+  for (const x of await tx.select({ id: c.id, numero: c.numero }).from(c).where(inArray(c.numero, numeros))) r.set(x.numero, x.id);
+  const restants = numeros.filter((n) => !r.has(n));
+  if (!restants.length) return r;
+  const k = schema.candidat;
+  const candidats = await tx
+    .select({ id: k.id, telephone: k.telephone, whatsapp: k.whatsapp })
+    .from(k)
+    .where(and(isNull(k.supprimeLe), or(inArray(k.telephone, restants), inArray(k.whatsapp, restants))));
+  const clients = await tx.select({ id: schema.client.id, whatsapp: schema.client.whatsapp }).from(schema.client).where(inArray(schema.client.whatsapp, restants));
+  for (const numero of restants) {
+    // Même priorité qu'à la réception : un candidat connu passe avant un client.
+    const candidatId = candidats.find((x) => x.whatsapp === numero || x.telephone === numero)?.id ?? null;
+    const clientId = candidatId ? null : (clients.find((x) => x.whatsapp === numero)?.id ?? null);
+    if (!candidatId && !clientId) continue;
+    const dossierId = clientId ? await dossierOuvert(clientId) : null;
+    const [nouvelle] = await tx.insert(c).values({ numero, candidatId, clientId, dossierId }).onConflictDoNothing({ target: c.numero }).returning({ id: c.id });
+    const id = nouvelle?.id ?? (await tx.select({ id: c.id }).from(c).where(eq(c.numero, numero)))[0]?.id;
+    if (id) r.set(numero, id);
+  }
+  return r;
 }
 
 // ─── Messages ─────────────────────────────────────────────────
