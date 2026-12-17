@@ -32,6 +32,14 @@ async function fichierDe(form: FormData): Promise<svc.Fichier | null> {
 const champ = (form: FormData, k: string) => String(form.get(k) ?? '').trim();
 const avecAvertissements = (message: string, avertissements: string[]) => (avertissements.length ? `${message} Attention : ${avertissements.join(' ')}` : message);
 
+/** Dit clairement si le candidat a été prévenu, et quoi faire sinon. */
+function phraseInformation(info: svc.InformationCandidat | null): string {
+  const canaux = [info?.whatsapp.statut === 'envoye' && 'WhatsApp', info?.email === 'envoye' && 'e-mail'].filter(Boolean);
+  if (canaux.length) return `Il a été prévenu par ${canaux.join(' et ')}.`;
+  const raison = info?.whatsapp.statut === 'manuel' ? ` (${info.whatsapp.raison.replace(/\.$/, '')})` : '';
+  return `Il n’a pas pu être prévenu automatiquement${raison} : envoyez-lui « ${svc.MODELE_PROPOSITION_POSTE} » depuis l’onglet Propositions du dossier.`;
+}
+
 type Donnees<T> = ({ ok: true } & T) | { ok: false; erreur: string };
 
 /** Exécute une action qui renvoie des données (en plus du message). */
@@ -52,9 +60,15 @@ export async function chercherCandidats(q: string): Promise<Donnees<{ candidats:
 
 export async function creerProposition(entree: { dossierId: number; lignePosteId: number; candidatId: number; salaireCommunicable: boolean; remplacePlacementId?: number | null }) {
   return executer(async () => {
-    const r = await svc.creerProposition(entree, await acteur());
+    const a = await acteur();
+    const r = await svc.creerProposition(entree, a);
+    // La proposition est créée : un envoi en échec ne doit pas apparaître comme un échec de création.
+    const info = await svc.prevenirCandidat(r.propositionId, a).catch((e) => {
+      console.error('[propositions] candidat non prévenu', r.propositionId, e);
+      return null;
+    });
     rafraichir(entree.dossierId);
-    return avecAvertissements('Candidat proposé : la proposition attend son accord (espace candidat ou accord WhatsApp).', r.avertissements);
+    return avecAvertissements(`Candidat proposé : la proposition attend son accord. ${phraseInformation(info)}`, r.avertissements);
   });
 }
 

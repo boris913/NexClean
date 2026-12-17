@@ -142,6 +142,103 @@ describe.skipIf(!baseDisponible)('WhatsApp, envoi au candidat (intégration)', a
     expect(envois).toHaveLength(0);
   });
 
+  describe('Suivi par le référent recrutement (COM2-01 RG-09, RG-10)', async () => {
+    const lec = await import('@/lib/whatsapp/lecture');
+    const NUM = '+237690000203';
+    let line: number;
+    let awa: typeof dir;
+    let cyr: typeof dir;
+    const recrutement = async (nom: string) => {
+      const id = (await collab.creerCollaborateur({ nom, email: `${nom.toLowerCase()}@wa-cand.test`, roles: ['referent'] }, { id: null })).userId;
+      await collab.definirAttributs(id, { services: ['REC'], villeIds: [douala], telephone: null, capacite: null, absentDu: null, absentAu: null }, { id: null });
+      return { id, nom, roles: ['referent'] as R[], ip: null };
+    };
+    const le = (h: string) => new Date(`2026-11-12T${h}:00+01:00`); // jeudi ouvré
+
+    beforeAll(async () => {
+      awa = await recrutement('Awa');
+      cyr = await recrutement('Cyr');
+      line = await inscrire('690000203', 'Line');
+      await getDb().update(schema.candidat).set({ referentId: awa.id }).where(eq(schema.candidat.id, line));
+      await recevoir('237690000203', 'wamid.L1', 'Bonjour, une offre ?', le('09:00'));
+    });
+
+    it('visible et comptée pour son référent, pas pour un autre ni sans le service Recrutement', async () => {
+      const c = (await conv(NUM))!;
+      expect((await lec.lireConversation(c.id, awa))!.candidatNom).toBe('Line Mballa');
+      expect((await lec.listerConversations(awa)).map((x) => x.numero)).toEqual([NUM]);
+      expect(await lec.compterNonTraitees(awa)).toBe(1);
+      expect(await lec.lireConversation(c.id, cyr)).toBeNull();
+      expect(await lec.compterNonTraitees(cyr)).toBe(0);
+      await getDb().update(schema.candidat).set({ referentId: sansRec.id }).where(eq(schema.candidat.id, line));
+      expect(await lec.lireConversation(c.id, sansRec)).toBeNull();
+      await getDb().update(schema.candidat).set({ referentId: awa.id }).where(eq(schema.candidat.id, line));
+    });
+
+    it('sans réponse : référent du candidat après 2 h ouvrées, Direction après 4 h, une seule fois', async () => {
+      const c = (await conv(NUM))!;
+      const alertes = async () => (await getDb().select().from(schema.notification).where(eq(schema.notification.lien, `/admin/messagerie/${c.id}`))).map((n) => n.destinataireId);
+      await rec.alerterConversationsNonTraitees(le('10:30'));
+      expect(await alertes()).toEqual([]);
+      await rec.alerterConversationsNonTraitees(le('11:05'));
+      await rec.alerterConversationsNonTraitees(le('11:20'));
+      expect(await alertes()).toEqual([awa.id]);
+      await rec.alerterConversationsNonTraitees(le('13:05'));
+      expect((await alertes()).sort()).toEqual([awa.id, dir.id].sort());
+    });
+
+    it('répondre au numéro de la conversation la rend traitée ; un numéro étranger est refusé', async () => {
+      await expect(fiche.envoyerWhatsAppCandidat(line, 'Message libre', 'Oui', awa, { numero: '+237699999999', maintenant: le('13:10') })).rejects.toThrow(/plus celui du candidat/);
+      expect(await fiche.candidatJoignable(line, '+237699999999')).toBeNull();
+      expect(await fiche.candidatJoignable(line, NUM)).not.toBeNull();
+      await fiche.envoyerWhatsAppCandidat(line, 'Message libre', 'Oui, je vous appelle', awa, { numero: NUM, maintenant: le('13:10') });
+      expect(await lec.compterNonTraitees(awa)).toBe(0);
+    });
+  });
+
+  describe('Nouvelle proposition : le candidat est prévenu (MVP2-03 RG-03)', async () => {
+    const dossiers = await import('@/lib/dossiers/service');
+    const propositions = await import('@/lib/propositions/service');
+    let n = 0;
+    const proposer = async (email: string | null) => {
+      const r = await dossiers.creerDemande({ type: 'REC', canal: 'site', formulaire: 'test', client: { type: 'entreprise', nom: `Hôtel ${++n}`, contact: 'M. K', whatsapp: `+23769911000${n}` }, villeId: null, villeAutre: 'Douala', quartierId: null, quartierAutre: null, lieu: null, secteur: null, description: null, lignes: [{ intitule: 'Serveur', nombre: 1 }], donnees: { n } });
+      await getDb().update(schema.dossier).set({ referentId: dir.id, statut: 'recherche_en_cours' }).where(eq(schema.dossier.id, r.dossierId));
+      const [l] = await getDb().select().from(schema.lignePoste).where(eq(schema.lignePoste.dossierId, r.dossierId));
+      const [c] = await getDb().insert(schema.candidat).values({ nom: 'Ngo', prenom: 'Rose', telephone: `+23769012000${n}`, email, statut: 'preselectionne', metiers: ['Serveur'] }).returning();
+      const { propositionId } = await propositions.creerProposition({ dossierId: r.dossierId, lignePosteId: l!.id, candidatId: c!.id }, dir);
+      const traces = async () => (await getDb().select().from(schema.evenementDossier).where(eq(schema.evenementDossier.dossierId, r.dossierId))).map((e) => e.commentaire ?? '');
+      return { propositionId, candidatId: c!.id, traces };
+    };
+
+    it('aucun envoi possible : raison renvoyée, proposition conservée, rien de noté « envoyé »', async () => {
+      const x = await proposer(null);
+      expect(await propositions.prevenirCandidat(x.propositionId, dir)).toMatchObject({ whatsapp: { statut: 'manuel', raison: expect.stringMatching(/modèle approuvé/) }, email: 'absent' });
+      expect(envois).toHaveLength(0);
+      expect((await x.traces()).join()).not.toMatch(/envoyé au candidat/);
+      expect((await getDb().select().from(schema.proposition).where(eq(schema.proposition.id, x.propositionId)))[0]!.statut).toBe('en_attente_accord');
+    });
+
+    it('modèle approuvé : WhatsApp et e-mail partent, tracés sur le dossier et la fiche', async () => {
+      await getDb().update(schema.modeleMessage).set({ metaNom: 'proposition_poste', metaStatut: 'APPROVED', metaCategorie: 'utility', metaParametres: ['candidat.prenom', 'poste.intitule'] }).where(eq(schema.modeleMessage.nom, propositions.MODELE_PROPOSITION_POSTE));
+      const x = await proposer('rose@exemple.test');
+      expect(await propositions.prevenirCandidat(x.propositionId, dir)).toEqual({ whatsapp: { statut: 'envoye' }, email: 'envoye' });
+      expect(envois).toMatchObject([{ type: 'template', template: { name: 'proposition_poste', components: [{ parameters: [{ text: 'Rose' }, { text: 'Serveur' }] }] } }]);
+      expect((await x.traces()).filter((t) => /envoyé au candidat/.test(t))).toHaveLength(2);
+      expect(await journal(x.candidatId)).toHaveLength(1);
+    });
+
+    it('échec Meta : signalé, sans exception', async () => {
+      const x = await proposer(null);
+      echecMeta = true;
+      expect((await propositions.prevenirCandidat(x.propositionId, dir)).whatsapp).toMatchObject({ statut: 'manuel', raison: expect.stringMatching(/131026/) });
+    });
+
+    it('droits : refusé à un référent qui ne suit pas le dossier', async () => {
+      const x = await proposer(null);
+      await expect(propositions.prevenirCandidat(x.propositionId, sansRec)).rejects.toThrow(/Accès refusé/);
+    });
+  });
+
   it('effacement des données : la conversation et ses messages disparaissent, pas ceux des autres', async () => {
     const paul = await inscrire('690000202', 'Paul');
     await recevoir('237690000202', 'wamid.IN2', 'Bonjour', new Date());

@@ -130,7 +130,7 @@ export function ProposerCandidat({
             <span>Le client autorise à montrer le salaire au candidat</span>
           </label>
           <button type="submit" disabled={envoi || (!ligneImposee && !ligne)} className={classeBouton('principal', true)}>Proposer ce candidat</button>
-          <p className="text-xs text-ink-500">La proposition attend l’accord du candidat (espace candidat ou accord WhatsApp) avant toute transmission au client.</p>
+          <p className="text-xs text-ink-500">Le candidat est prévenu par WhatsApp (et e-mail s’il en a un). La proposition attend son accord (espace candidat ou accord WhatsApp) avant toute transmission au client.</p>
         </form>
       )}
     </div>

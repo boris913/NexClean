@@ -37,13 +37,13 @@ ADR de référence : 0005, 0006, 0025. Étape A : **réception seule**. Stéphan
 
 **RG-09** Une conversation est **non traitée** tant qu'aucune réponse (téléphone ou Back-Office) n'a suivi le dernier message entrant. Compteur dans la navigation ; non traitée depuis plus de 2 h ouvrées → notification au référent, 4 h → Direction (mêmes heures ouvrées que MVP1-05 RG-07).
 
-**RG-10** Accès : le référent voit les conversations de ses Dossiers ; Stéphanie et la Direction voient tout (permission `messagerie.voir_tout`). Le Responsable finances n'a pas accès aux conversations.
+**RG-10** Accès : le référent voit les conversations de ses Dossiers et, avec le service Recrutement, celles des candidats qu'il suit ; Stéphanie et la Direction voient tout (permission `messagerie.voir_tout`). Le Responsable finances n'a pas accès aux conversations.
 
 ## 5. Cas limites
 
 - Message reçu pendant une panne du serveur : Meta renvoie les webhooks pendant plusieurs heures ; l'idempotence (RG-02) évite les doublons.
 - Client qui écrit depuis un autre numéro : nouveau Client ; fusion manuelle possible (lot ultérieur), en attendant rattachement au Dossier existant (RG-07).
-- Numéro d'un **Candidat** connu : la conversation est signalée « candidat » et n'ouvre pas de Dossier client ; renvoi vers la fiche candidat.
+- Numéro d'un **Candidat** connu : la conversation est signalée « candidat » et n'ouvre pas de Dossier client ; renvoi vers la fiche candidat. Elle compte dans les conversations non traitées et suit les alertes de RG-09, adressées au référent du candidat.
 
 ## 6. Critères d'acceptation
 

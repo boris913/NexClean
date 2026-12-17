@@ -21,6 +21,8 @@ import { peutAccederVivier } from '@/lib/candidats/acces';
 import { deriverStatutCandidat } from '@/lib/candidats/attribution';
 import { pseudonyme } from '@/lib/candidats/domaine';
 import { contexteCandidat } from '@/lib/candidats/fiche';
+import { texteVersHtml } from '@/lib/candidats/service';
+import { envoyerEmail } from '@/lib/email';
 import { ACCENTS, SANS_ACCENTS, echapperLike, motsRecherche } from '@/lib/candidats/recherche';
 import { contexteDossier } from '@/lib/modeles/service';
 import { estModeleCandidat, estModeleProposition, rendreMessage, variablesDe, type ContexteMessage, type Variable } from '@/lib/modeles/variables';
@@ -308,6 +310,63 @@ export async function creerProposition(e: EntreeProposition, a: ActeurPropositio
     if (codeErreur(err) === '23505') throw new ErreurMetier(MESSAGE_DEJA_PROPOSE);
     throw err;
   }
+}
+
+export interface InformationCandidat {
+  whatsapp: { statut: 'envoye' } | { statut: 'manuel'; raison: string };
+  email: 'envoye' | 'echec' | 'absent';
+}
+
+/**
+ * RG-03 : prévient le candidat qu'une Proposition attend sa réponse, par WhatsApp (modèle
+ * « Proposition de poste ») et par e-mail s'il en a un : l'espace candidat seul ne le prévient pas.
+ * À appeler une fois la Proposition créée ; un échec d'envoi n'annule jamais la Proposition.
+ */
+export async function prevenirCandidat(propositionId: number, a: ActeurProposition & { nom: string }): Promise<InformationCandidat> {
+  const db = getDb();
+  const p = await db.transaction(async (tx) => {
+    const { p } = await propositionPourReferent(tx, propositionId, a);
+    return p;
+  });
+  if (p.statut !== 'en_attente_accord') throw new ErreurMetier('Cette proposition n’attend plus la réponse du candidat.');
+  const [c] = await db.select({ email: schema.candidat.email, whatsapp: schema.candidat.whatsapp, telephone: schema.candidat.telephone }).from(schema.candidat).where(eq(schema.candidat.id, p.candidatId));
+  const numero = c?.whatsapp ?? c?.telephone ?? null;
+  const modele = (await listerModelesProposition()).find((m) => m.nom === MODELE_PROPOSITION_POSTE);
+  if (!modele) return { whatsapp: { statut: 'manuel', raison: `Le modèle « ${MODELE_PROPOSITION_POSTE} » est désactivé.` }, email: 'absent' };
+  const ctx = await contexteProposition(propositionId, a);
+  const texte = rendreMessage(modele.texte, ctx).trim();
+
+  let whatsapp: InformationCandidat['whatsapp'];
+  if (!numero) whatsapp = { statut: 'manuel', raison: 'Aucun numéro WhatsApp.' };
+  else {
+    try {
+      const { envoyerAuCandidat } = await import('@/lib/whatsapp/envoi');
+      const { waId, modeleMeta } = await envoyerAuCandidat({ numero, candidatId: p.candidatId, texte, nomModele: modele.nom, ctx, masquer: (t) => t }, a);
+      whatsapp = { statut: 'envoye' };
+      await db.transaction(async (tx) => {
+        await tx.insert(schema.evenementDossier).values({ dossierId: p.dossierId, auteurId: a.id, type: 'whatsapp', commentaire: `WhatsApp envoyé au candidat : ${modele.nom} (${p.libelle})`, apres: { texte, propositionId } });
+        // Visible aussi sur la fiche candidat, avec la remise effective.
+        await journaliser({ ...audit(a), action: 'candidat.whatsapp_envoye', objetType: 'candidat', objetId: p.candidatId, details: { modele: modele.nom, texte, waId, modeleMeta } }, tx);
+      });
+    } catch (e) {
+      if (!(e instanceof ErreurMetier)) console.error('[propositions] WhatsApp au candidat', propositionId, e);
+      // Message parti mais trace en échec : on ne propose pas de le renvoyer.
+      whatsapp ??= { statut: 'manuel', raison: e instanceof ErreurMetier ? e.message : 'Envoi impossible.' };
+    }
+  }
+
+  let email: InformationCandidat['email'] = 'absent';
+  if (c?.email) {
+    try {
+      await envoyerEmail({ to: c.email, subject: 'Une proposition de poste attend votre réponse — NEXCLEAN', text: texte, html: texteVersHtml(texte) });
+      email = 'envoye';
+      await db.insert(schema.evenementDossier).values({ dossierId: p.dossierId, auteurId: a.id, type: 'proposition', commentaire: `E-mail envoyé au candidat : ${modele.nom} (${p.libelle})`, apres: { propositionId } });
+    } catch (e) {
+      console.error('[propositions] e-mail au candidat', propositionId, e);
+      if (email === 'absent') email = 'echec';
+    }
+  }
+  return { whatsapp, email };
 }
 
 // ─── Accord recueilli par WhatsApp (RG-03) ────────────────────

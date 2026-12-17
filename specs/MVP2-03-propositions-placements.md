@@ -15,7 +15,7 @@ ADR de référence : 0005, 0010, 0011, 0014, 0015, 0017.
 **RG-02** Création depuis une ligne de poste (ou depuis la recherche avec choix du Dossier et de la ligne) par le référent du Dossier ou la Direction. Le Dossier doit être au statut « Recherche en cours » ou « Candidats proposés » (gardes MVP-2) ; sinon la création est refusée avec le message du statut attendu.
 
 **RG-03** **Accord du candidat obligatoire** avant toute transmission (ADR 0017) :
-- par défaut, la Proposition est `en attente d'accord` et apparaît dans l'espace du candidat (MVP2-01 RG-13) ; le référent peut lui envoyer le modèle WhatsApp « Proposition de poste » avec le lien vers son espace ;
+- par défaut, la Proposition est `en attente d'accord` et apparaît dans l'espace du candidat (MVP2-01 RG-13) ; le candidat est prévenu dès la création par WhatsApp (modèle « Proposition de poste », COM2-02 RG-11) et par e-mail s'il en a un ; si aucun envoi n'est possible, le référent en est averti et envoie le modèle lui-même ;
 - alternative : le référent enregistre un **accord recueilli par WhatsApp** en joignant une capture et en saisissant la date ; l'accord est marqué `whatsapp` ;
 - l'accord porte sur **ce Client et ce poste** ; il n'est pas réutilisable pour un autre Client.
 

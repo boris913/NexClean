@@ -45,7 +45,7 @@ export default async function Messagerie({ searchParams }: { searchParams: Promi
                 <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${x.nonTraitee ? 'bg-amber-500' : 'bg-transparent'}`} aria-hidden />
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-ink-900">{x.clientNom ?? x.nomProfil ?? formaterTelephone(x.numero)}</span>
+                    <span className="font-medium text-ink-900">{x.clientNom ?? x.candidatNom ?? x.nomProfil ?? formaterTelephone(x.numero)}</span>
                     {x.dossierNumero && <span className="font-mono text-xs text-ink-500">{x.dossierNumero}</span>}
                     {x.candidatId && <Pastille ton="bleu">Candidat</Pastille>}
                     {x.nonTraitee && x.dernierEntrantLe && <Pastille ton="orange">Sans réponse · {libelleDuree(Math.floor((maintenant - x.dernierEntrantLe.getTime()) / 60_000))}</Pastille>}
