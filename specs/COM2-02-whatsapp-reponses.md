@@ -34,7 +34,16 @@ ADR de référence : 0005, 0025. Dépend de COM2-01.
 
 **RG-10** Plafond d'envoi marketing paramétrable (défaut : 1 par client par semaine). Suivi de la **note de qualité** du numéro (API Meta) sur le tableau de bord ; passage en note basse → alerte Direction et suspension automatique des envois marketing.
 
-## 5. Critères d'acceptation
+## 5. Envoi à un candidat
+
+**RG-11** La fiche candidat (MVP2-02) envoie réellement les messages par l'API, avec le droit `candidat.traiter` sur le vivier :
+- dans la fenêtre de 24 h (RG-02) : texte libre ou modèle modifiable ; au-delà : modèle approuvé par Meta, envoyé sans modification ; sinon, `wa.me` reste proposé et le message est noté « préparé », jamais « envoyé » ;
+- le lien de réinitialisation du mot de passe n'est envoyé directement que dans la fenêtre, et il est masqué dans le journal et dans la conversation ;
+- l'historique de la fiche affiche la remise effective (statut Meta) ;
+- la conversation est rattachée au candidat : sa réponse n'ouvre pas de Dossier client ;
+- l'effacement des données du candidat (MVP2-01 RG-17, POST-04 RG-05) supprime aussi sa conversation et ses médias.
+
+## 6. Critères d'acceptation
 
 - **RG-02** — *Étant donné* un dernier message client vieux de 30 h, *quand* le référent tente un texte libre, *alors* l'envoi est bloqué et seuls les modèles approuvés sont proposés.
 - **RG-08** — *Étant donné* une réponse de Stéphanie depuis son téléphone à 10 h, *quand* le client réécrit à 10 h 05, *alors* aucune réponse automatique ne part.

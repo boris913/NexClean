@@ -25,6 +25,7 @@ import { formaterTelephone, pourWhatsApp } from '@/lib/telephone';
 import { Alerte, Carte, Pastille, TitrePage } from '@/components/backoffice/ui';
 import * as A from './Fiche';
 import { ProposerPourDossier } from './Propositions';
+import { etatEnvoi, statutsMessages } from '@/lib/whatsapp/envoi';
 import { dossiersPourProposition, propositionsDuCandidat } from '@/lib/propositions/service';
 
 export const metadata = { title: 'Candidat' };
@@ -38,6 +39,7 @@ const LIBELLE_ACTION: Record<string, string> = {
   'candidat.statut_modifie': 'Statut modifié',
   'candidat.statut_derive': 'Statut (automatique)',
   'candidat.whatsapp_prepare': 'Message WhatsApp préparé',
+  'candidat.whatsapp_envoye': 'Message WhatsApp envoyé',
   'candidat.identite_verifiee': 'Identité vérifiée',
   'candidat.lien_reinitialisation_genere': 'Lien de réinitialisation généré',
   'candidat.reinitialisation_assistee_demandee': 'Mot de passe oublié (demande assistée)',
@@ -61,6 +63,7 @@ const LIBELLE_ACTION: Record<string, string> = {
 };
 
 const STATUT_CANDIDATURE: Record<string, string> = { recue: 'Reçue', retenue: 'Retenue', refusee: 'Refusée' };
+const REMISE = { envoye: 'Envoyé, remise en attente', remis: 'Remis au candidat', lu: 'Lu par le candidat', echec: 'Non remis' } as const;
 const TYPE_CONSENTEMENT: Record<string, string> = { traitement: 'Traitement du profil', contact: 'Prise de contact', majorite: 'Majorité' };
 
 const tonStatut = (s: StatutCandidat) => (s === 'indisponible' ? 'rouge' : s === 'nouveau' || s === 'a_contacter' ? 'orange' : 'vert');
@@ -114,9 +117,14 @@ export default async function PageCandidat({ params }: { params: Promise<{ id: s
     traiter && numeroWhatsApp && !suppressionEnCours
       ? await (async () => {
           const ctx = await contexteCandidat(k, { id: c.id, nom: c.nom });
-          return (await listerModelesCandidat()).filter((m) => !utiliseLienReinitialisation(m.texte)).map((m) => ({ nom: m.nom, texte: rendreMessage(m.texte, ctx) }));
+          return (await listerModelesCandidat()).filter((m) => !utiliseLienReinitialisation(m.texte)).map((m) => ({ nom: m.nom, texte: rendreMessage(m.texte, ctx), approuve: m.approuve }));
         })()
       : [];
+  // COM2-02 RG-11 : envoi direct possible ou non, et remise (Meta) des messages déjà envoyés.
+  const etat = numeroWhatsApp ? await etatEnvoi(numeroWhatsApp) : { actif: false, finFenetre: null };
+  const canal: A.CanalWhatsApp = { actif: etat.actif, finFenetre: etat.finFenetre ? formatHorodatage(etat.finFenetre) : null };
+  const waIdDe = (details: unknown) => (details as { waId?: string } | null)?.waId;
+  const remises = await statutsMessages(fiche.historique.flatMap((h) => waIdDe(h.details) ?? []));
 
   const valeurs: Record<ElementVerification, string> = {
     experience: fiche.experiences.map((e) => [e.poste, e.employeur, e.ville, e.duree].filter(Boolean).join(' — ')).join('\n'),
@@ -190,7 +198,7 @@ export default async function PageCandidat({ params }: { params: Promise<{ id: s
               ['Dernière connexion', k.derniereConnexionLe ? formatHorodatage(k.derniereConnexionLe) : 'jamais'],
             ]}
           />
-          {numeroWhatsApp && modeles.length > 0 && <A.EnvoyerWhatsApp candidatId={k.id} numero={numeroWhatsApp} modeles={modeles} />}
+          {numeroWhatsApp && traiter && !suppressionEnCours && <A.EnvoyerWhatsApp candidatId={k.id} numero={numeroWhatsApp} modeles={modeles} canal={canal} />}
           {procedures && !suppressionEnCours && <A.ChangerNumero candidatId={k.id} infos={infos} />}
         </Carte>
 
@@ -327,6 +335,7 @@ export default async function PageCandidat({ params }: { params: Promise<{ id: s
 
         {procedures && !suppressionEnCours && (
           <A.ReinitialisationAssistee
+            canal={canal}
             candidatId={k.id}
             numero={numeroWhatsApp}
             infos={infos}
@@ -347,6 +356,7 @@ export default async function PageCandidat({ params }: { params: Promise<{ id: s
               {fiche.historique.map((h) => {
                 const avant = h.avant as { statut?: StatutCandidat } | null;
                 const apres = h.apres as { statut?: StatutCandidat } | null;
+                const remise = remises.get(waIdDe(h.details) ?? '');
                 const details = h.details as { motif?: string; modele?: string; texte?: string } | null;
                 return (
                   <li key={h.id} className="relative pl-6 text-sm">
@@ -360,6 +370,12 @@ export default async function PageCandidat({ params }: { params: Promise<{ id: s
                     {avant?.statut && apres?.statut && <p>{STATUTS_CANDIDAT[avant.statut]} → {STATUTS_CANDIDAT[apres.statut]}</p>}
                     {details?.motif && <p className="whitespace-pre-wrap">Motif : {details.motif}</p>}
                     {details?.modele && <p>Modèle : {details.modele}</p>}
+                    {remise?.statut && (
+                      <p className={remise.statut === 'echec' ? 'text-red-700' : 'text-ink-600'}>
+                        {REMISE[remise.statut]}
+                        {remise.erreur && ` : ${remise.erreur}`}
+                      </p>
+                    )}
                     {details?.texte && <p className="whitespace-pre-wrap text-xs bg-ink-50 border border-ink-100 rounded-lg p-2.5 mt-1">{details.texte}</p>}
                     {direction && (h.avant != null || h.apres != null) && !apres?.statut && (
                       <details>

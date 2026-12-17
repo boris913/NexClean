@@ -95,12 +95,12 @@ export async function initialiserModelesCandidat(): Promise<number> {
 
 export const utiliseLienReinitialisation = (texte: string) => variablesDe(texte).includes('candidat.lien_reinitialisation');
 
-/** Modèles candidat actifs (+ modèles par défaut jamais créés en base). */
-export async function listerModelesCandidat(): Promise<{ nom: string; texte: string }[]> {
+/** Modèles candidat actifs (+ modèles par défaut jamais créés en base). `approuve` : envoyable hors de la fenêtre de 24 h. */
+export async function listerModelesCandidat(): Promise<{ nom: string; texte: string; approuve: boolean }[]> {
   const tous = await getDb().select().from(schema.modeleMessage).orderBy(asc(schema.modeleMessage.nom));
   // Les modèles de proposition (MVP2-03) sont proposés sur la Proposition, pas sur la fiche.
-  const enBase = tous.filter((m) => m.actif && estModeleCandidat(m.texte) && !estModeleProposition(m.texte)).map((m) => ({ nom: m.nom, texte: m.texte }));
-  const manquants = MODELES_CANDIDAT_PAR_DEFAUT.filter((d) => !tous.some((m) => m.nom === d.nom));
+  const enBase = tous.filter((m) => m.actif && estModeleCandidat(m.texte) && !estModeleProposition(m.texte)).map((m) => ({ nom: m.nom, texte: m.texte, approuve: !!m.metaNom && m.metaStatut === 'APPROVED' }));
+  const manquants = MODELES_CANDIDAT_PAR_DEFAUT.filter((d) => !tous.some((m) => m.nom === d.nom)).map((d) => ({ ...d, approuve: false }));
   return [...enBase, ...manquants].sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
 }
 
@@ -250,6 +250,26 @@ export async function noterWhatsAppCandidat(candidatId: number, modele: string, 
   const [c] = await getDb().select({ supprimeLe: schema.candidat.supprimeLe }).from(schema.candidat).where(eq(schema.candidat.id, candidatId));
   if (!c || c.supprimeLe) throw new ErreurMetier('Candidat introuvable.');
   await journaliser({ acteurType: 'collaborateur', acteurId: a.id, ip: a.ip ?? null, action: 'candidat.whatsapp_prepare', objetType: 'candidat', objetId: candidatId, details: { modele: nom, texte: masquerLienReinitialisation(t) } });
+}
+
+/**
+ * COM2-02 RG-11 : message réellement envoyé au candidat par l'API WhatsApp. Le journal garde
+ * l'identifiant Meta, pour afficher la remise effective dans l'historique de la fiche.
+ */
+export async function envoyerWhatsAppCandidat(candidatId: number, modele: string, texte: string, a: ActeurVivier & { nom: string }, maintenant = new Date()): Promise<void> {
+  await exigerVivier(a, 'candidat.traiter');
+  const nom = modele.trim().slice(0, 80);
+  const t = texte.trim();
+  if (!nom || !t) throw new ErreurMetier('Message vide.');
+  if (t.length > 4000) throw new ErreurMetier('Message trop long.');
+  const [c] = await getDb().select().from(schema.candidat).where(eq(schema.candidat.id, candidatId));
+  if (!c || c.supprimeLe) throw new ErreurMetier('Candidat introuvable.');
+  if (c.suppressionDemandeeLe) throw new ErreurMetier('La suppression de ce compte est en cours.');
+  const numero = c.whatsapp ?? c.telephone;
+  if (!numero) throw new ErreurMetier('Aucun numéro WhatsApp pour ce candidat.');
+  const { envoyerAuCandidat } = await import('@/lib/whatsapp/envoi');
+  const { waId, modeleMeta } = await envoyerAuCandidat({ numero, candidatId, texte: t, nomModele: nom, ctx: await contexteCandidat(c, a), masquer: masquerLienReinitialisation }, a, maintenant);
+  await journaliser({ acteurType: 'collaborateur', acteurId: a.id, ip: a.ip ?? null, action: 'candidat.whatsapp_envoye', objetType: 'candidat', objetId: candidatId, details: { modele: nom, texte: masquerLienReinitialisation(t), waId, modeleMeta } });
 }
 
 // ─── Réinitialisation assistée et changement de numéro ───────
