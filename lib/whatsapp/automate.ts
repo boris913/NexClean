@@ -97,6 +97,20 @@ export function libelleOuverture(prochaine: Date, maintenant: Date): string {
   return `${j} à ${heure}`;
 }
 
+/** RG-10 : note de qualité du numéro (Meta : GREEN, YELLOW, RED), telle qu'affichée au tableau de bord. */
+export function etatQualite(note: string | null): { libelle: string; ton: 'vert' | 'orange' | 'rouge' | 'neutre'; detail: string } {
+  switch (note?.toUpperCase()) {
+    case 'GREEN':
+      return { libelle: 'Bonne', ton: 'vert', detail: 'Envois promotionnels autorisés.' };
+    case 'YELLOW':
+      return { libelle: 'Moyenne', ton: 'orange', detail: 'Des clients signalent ou bloquent le numéro : limiter les envois promotionnels.' };
+    case 'RED':
+      return { libelle: 'Basse', ton: 'rouge', detail: 'Envois promotionnels suspendus automatiquement. Vérifiez les signalements dans le WhatsApp Manager.' };
+    default:
+      return { libelle: 'Inconnue', ton: 'neutre', detail: 'Meta n’a pas encore attribué de note au numéro.' };
+  }
+}
+
 /** RG-10 : envoi marketing permis ? (accord explicite, pas de STOP, plafond, note de qualité). */
 export function marketingAutorise(p: { accordLe: Date | null; retireLe: Date | null; envoisSemaine: number; plafond: number; qualite: string | null }): { ok: true } | { ok: false; raison: string } {
   if (p.retireLe && (!p.accordLe || p.retireLe >= p.accordLe)) return { ok: false, raison: 'Le client a demandé à ne plus recevoir de messages promotionnels (STOP).' };
