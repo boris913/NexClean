@@ -167,6 +167,15 @@ const lignes = (extra: Partial<LignesExport> = {}): LignesExport => ({
   ],
   placements: [{ propositionId: 5, poste: 'Agent d’entretien', client: 'Hôtel Akwa Palace', statut: 'confirme', datePrevue: '2026-04-15', datePriseDePoste: '2026-04-16', finLe: null }],
   notifications: [{ titre: 'Placement confirmé', texte: 'Bonne prise de poste !', creeLe: new Date('2026-04-16T08:00:00Z'), luLe: null }],
+  whatsapp: {
+    consentements: [{ numero: '+237690000001', accordLe: new Date('2026-01-10T08:00:00Z'), formulation: 'J’accepte de recevoir les offres', retireLe: new Date('2026-03-01T08:00:00Z') }],
+    messages: [
+      { sens: 'entrant', type: 'text', texte: 'Bonjour, je suis disponible 👍', pieceJointe: null, horodatage: new Date('2026-04-01T08:00:00Z') },
+      { sens: 'sortant', type: 'text', texte: 'Merci Josiane,\nà demain.', pieceJointe: null, horodatage: new Date('2026-04-01T08:05:00Z') },
+      { sens: 'entrant', type: 'document', texte: '', pieceJointe: 'attestation.pdf', horodatage: new Date('2026-04-01T08:10:00Z') },
+      { sens: 'entrant', type: 'reaction_inconnue', texte: '', pieceJointe: null, horodatage: new Date('2026-04-01T08:11:00Z') },
+    ],
+  },
   ...extra,
 });
 
@@ -198,6 +207,18 @@ describe('Export « Mes données » — contenu (RG-10, RG-11)', () => {
     expect(e.documents[0]).toEqual({ categorie: 'CV', nom: 'cv-josiane.pdf', tailleOctets: 20480, deposeLe: '2026-01-10T08:05:00.000Z' });
   });
 
+  it('conversation WhatsApp et accord aux messages promotionnels (COM2-02 RG-09)', () => {
+    expect(e.whatsapp.messagesPromotionnels).toEqual([{ numero: '+237690000001', accordLe: '2026-01-10T08:00:00.000Z', formulation: 'J’accepte de recevoir les offres', retireLe: '2026-03-01T08:00:00.000Z' }]);
+    expect(e.whatsapp.messages.map((m) => [m.de, m.type])).toEqual([
+      ['Vous', 'Texte'],
+      ['NEXCLEAN', 'Texte'],
+      ['Vous', 'Document'],
+      ['Vous', 'reaction_inconnue'],
+    ]);
+    expect(e.whatsapp.messages[2]).toEqual({ le: '2026-04-01T08:10:00.000Z', de: 'Vous', type: 'Document', texte: '', pieceJointe: 'attestation.pdf' });
+    for (const m of e.whatsapp.messages) expect(Object.keys(m).sort()).toEqual(['de', 'le', 'pieceJointe', 'texte', 'type']);
+  });
+
   it('ne contient jamais de données internes ni de secrets', () => {
     const json = JSON.stringify(e);
     for (const interdit of ['motDePasse', 'mot_de_passe', 'jeton', 'empreinte', 'referent', '"statut":"place"', '"cle"','retourClient', 'accordPreuve', 'salaireConvenu']) expect(json).not.toContain(interdit);
@@ -223,7 +244,7 @@ describe('Export « Mes données » — PDF (RG-10)', () => {
   });
 
   it('supporte un profil presque vide (compte léger)', async () => {
-    const vide = lignes({ consentements: [], experiences: [], documents: [], candidatures: [], propositions: [], placements: [], notifications: [] });
+    const vide = lignes({ consentements: [], experiences: [], documents: [], candidatures: [], propositions: [], placements: [], notifications: [], whatsapp: { consentements: [], messages: [] } });
     const pdf = await pdfMesDonnees(construireExport({ ...vide, candidat: { ...vide.candidat, email: null, zones: [], competences: [], horaires: [], disponibilite: null } }, MAINTENANT, RESPONSABLE), 'x'.repeat(20));
     expect((await PDFDocument.load(pdf)).getPageCount()).toBeLessThanOrEqual(2);
   });

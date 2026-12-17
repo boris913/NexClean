@@ -1,6 +1,6 @@
 // Espace candidat (MVP2-01) : inscription, connexion, profil, documents, mot de passe oublié,
 // suppression des données. Logique serveur sans cookie (testable) ; les cookies sont dans session.ts.
-import { and, asc, count, eq, gt, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, eq, gt, gte, inArray, isNull, lte, not, or, sql, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { getDb, schema } from '@/lib/db';
 import { journaliser } from '@/lib/audit';
@@ -538,9 +538,22 @@ async function pseudonymiserTraces(tx: Tx, candidatId: number, prenom: string, n
     .where(or(eq(n.lien, lienFicheCandidat(candidatId)), dossiers.length ? inArray(n.dossierId, dossiers) : undefined));
 }
 
-/** Conversation WhatsApp du candidat (COM2-02 RG-11) : messages et fil supprimés ; renvoie les médias à effacer du stockage. */
+/**
+ * Conversation WhatsApp du candidat (COM2-02 RG-11) : messages et fil supprimés ; renvoie les médias à effacer du stockage.
+ * Les corps bruts déjà traités qui citent un de ses numéros (COM2-01 RG-02) sont supprimés aussi, sans
+ * attendre leur purge à 30 jours. Restent ceux encore en attente de traitement, et l'historique synchronisé
+ * au raccordement : un même corps y porte les messages d'autres personnes.
+ */
 async function effacerConversations(tx: Tx, candidatId: number): Promise<{ cle: string }[]> {
-  const conversations = await tx.select({ id: schema.conversation.id }).from(schema.conversation).where(eq(schema.conversation.candidatId, candidatId));
+  const conversations = await tx.select({ id: schema.conversation.id, numero: schema.conversation.numero }).from(schema.conversation).where(eq(schema.conversation.candidatId, candidatId));
+  const [cand] = await tx.select({ telephone: schema.candidat.telephone, whatsapp: schema.candidat.whatsapp }).from(schema.candidat).where(eq(schema.candidat.id, candidatId));
+  const numeros = [...new Set([cand?.telephone, cand?.whatsapp, ...conversations.map((x) => x.numero)].filter((n): n is string => !!n).map((n) => n.replace(/^\+/, '')))];
+  const w = schema.webhookWhatsapp;
+  // Meta écrit les numéros sans « + », entre guillemets (« "wa_id":"2376…" ») : pas de faux positif sur un préfixe.
+  if (numeros.length) {
+    const { synchronisationNonImportee } = await import('@/lib/whatsapp/reception');
+    await tx.delete(w).where(and(sql`${w.traiteLe} is not null`, not(synchronisationNonImportee(w.corps)), or(...numeros.map((n) => sql`position(${`"${n}"`} in ${w.corps}::text) > 0`))));
+  }
   const ids = conversations.map((x) => x.id);
   if (!ids.length) return [];
   const messages = await tx.delete(schema.messageWhatsapp).where(inArray(schema.messageWhatsapp.conversationId, ids)).returning({ media: schema.messageWhatsapp.media });
