@@ -37,6 +37,7 @@ const LIBELLE_ACTION: Record<string, string> = {
   'candidat.statut_derive': 'Statut (automatique)',
   'candidat.whatsapp_prepare': 'Message WhatsApp préparé',
   'candidat.whatsapp_envoye': 'Message WhatsApp envoyé',
+  'candidat.whatsapp_stop': '« STOP » reçu sur WhatsApp : plus de messages promotionnels',
   'candidat.identite_verifiee': 'Identité vérifiée',
   'candidat.lien_reinitialisation_genere': 'Lien de réinitialisation généré',
   'candidat.reinitialisation_assistee_demandee': 'Mot de passe oublié (demande assistée)',

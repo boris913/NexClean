@@ -9,6 +9,7 @@ import ChampsLieu, { type ValeurLieu } from '@/components/backoffice/ChampsLieu'
 import EditeurPostes from '@/components/backoffice/EditeurPostes';
 import { Alerte, Carte, classeBouton, classeChamp, classeLibelle, type ResultatAction } from '@/components/backoffice/ui';
 import { SOURCES, SOURCE_CODES, type Source } from '@/lib/acquisition/source';
+import { FormulaireWhatsApp, type CanalWhatsApp, type ModeleEnvoi } from '@/components/backoffice/EnvoiWhatsApp';
 import * as actions from '../actions';
 
 function useAction() {
@@ -315,51 +316,18 @@ export function Reaffecter({ dossierId, referentActuel, candidats }: { dossierId
   );
 }
 
-// ─── MVP1-05 RG-17 : envoyer sur WhatsApp à partir d'un modèle ─
+// ─── MVP1-05 RG-17, COM2-02 RG-11 : envoyer sur WhatsApp à partir d'un modèle ─
 
-export function EnvoyerWhatsApp({ dossierId, numero, modeles }: { dossierId: number; numero: string; modeles: { id: number; nom: string; texte: string }[] }) {
-  const { lancer, retour } = useAction();
-  const [modeleId, setModeleId] = useState<number | ''>('');
-  const [texte, setTexte] = useState('');
-  const modele = modeles.find((m) => m.id === modeleId);
-  const lien = `https://wa.me/${numero.replace(/^\+/, '')}?text=${encodeURIComponent(texte)}`;
+export function EnvoyerWhatsApp({ dossierId, numero, modeles, canal }: { dossierId: number; numero: string; modeles: ModeleEnvoi[]; canal: CanalWhatsApp }) {
   return (
-    <div className="mt-3 space-y-2">
-      {retour}
-      <label htmlFor="modele" className={classeLibelle}>Envoyer sur WhatsApp</label>
-      <select
-        id="modele"
-        value={modeleId}
-        onChange={(e) => {
-          const id = e.target.value ? Number(e.target.value) : '';
-          setModeleId(id);
-          setTexte(modeles.find((m) => m.id === id)?.texte ?? '');
-        }}
-        className={classeChamp}
-      >
-        <option value="">Choisir un modèle…</option>
-        {modeles.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.nom}
-          </option>
-        ))}
-      </select>
-      {modele && (
-        <>
-          <textarea aria-label="Aperçu du message" rows={7} value={texte} onChange={(e) => setTexte(e.target.value)} className={classeChamp} />
-          <a
-            href={lien}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => {
-              void lancer(() => actions.noterWhatsApp(dossierId, modele.nom, texte));
-            }}
-            className={`${classeBouton('principal', true)} !bg-whatsapp !text-ink-900 hover:!bg-whatsapp-hover text-center`}
-          >
-            Ouvrir WhatsApp
-          </a>
-        </>
-      )}
-    </div>
+    <FormulaireWhatsApp
+      id="modele"
+      numero={numero}
+      modeles={modeles}
+      canal={canal}
+      destinataire="client"
+      envoyer={(nom, texte) => actions.envoyerWhatsApp(dossierId, nom, texte)}
+      noter={(nom, texte) => actions.noterWhatsApp(dossierId, nom, texte)}
+    />
   );
 }

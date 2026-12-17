@@ -15,12 +15,14 @@ import {
   instantDouala,
   libelleDebut,
   libelleHeure,
+  rappelClientDu,
   rappelsDus,
   RDV_STATUT_CODES,
   RDV_STATUTS,
   RDV_TYPE_CODES,
   RDV_TYPES,
   DELAI_A_CLOTURER_MS,
+  type CleRappel,
   type RdvStatut,
 } from './domaine';
 
@@ -210,8 +212,50 @@ export async function rendezVousACloturer(a: Demandeur, maintenant = new Date())
 
 // ─── Tâche planifiée (RG-02) ──────────────────────────────────
 
+/** Modèle WhatsApp du rappel au client (modifiable dans Modèles ; le désactiver coupe le rappel). */
+export const NOM_MODELE_RAPPEL_RDV = 'Rappel de rendez-vous';
+/** Texte par défaut, utilisé tant que le modèle n'est pas créé en base. */
+export const MODELE_RAPPEL_RDV =
+  'Bonjour {{client.contact}}, petit rappel : votre rendez-vous avec NEXCLEAN ({{rendezvous.type}}) est prévu le {{rendezvous.date}}.\nLieu : {{rendezvous.lieu}}\n\nEn cas d’empêchement, répondez simplement à ce message.\n\n{{referent.prenom}}, NEXCLEAN — {{referent.telephone}}';
+
+type RdvRappel = { id: number; dossierId: number; type: keyof typeof RDV_TYPES; debut: Date; lieu: string | null; referentId: string | null };
+
 /**
- * Rappels la veille à 18 h et 1 h avant (in-app + e-mail) au référent et aux participants,
+ * RG-02 : rappel WhatsApp au client (une fois par heure de rendez-vous). Dans la fenêtre de 24 h :
+ * texte ; sinon le modèle Meta approuvé « Rappel de rendez-vous » ; sinon rien (le référent est
+ * prévenu). Renvoie la phrase ajoutée au rappel du référent, ou null (canal inactif, déjà traité).
+ */
+async function rappelerClient(r: RdvRappel, cle: CleRappel, maintenant: Date): Promise<string | null> {
+  const { envoiActif, envoyerRappelAuClient } = await import('@/lib/whatsapp/envoi');
+  if (!envoiActif()) return null;
+  const db = getDb();
+  const repere = `${cle}:${r.debut.toISOString()}`;
+  const [deja] = await db
+    .select({ id: schema.journalAudit.id })
+    .from(schema.journalAudit)
+    .where(and(eq(schema.journalAudit.action, 'rendez_vous.rappel_client'), eq(schema.journalAudit.objetType, 'rendez_vous'), eq(schema.journalAudit.objetId, String(r.id)), sql`${schema.journalAudit.details}->>'repere' = ${repere}`))
+    .limit(1);
+  if (deja) return null;
+  const [m] = await db.select({ texte: schema.modeleMessage.texte, actif: schema.modeleMessage.actif }).from(schema.modeleMessage).where(eq(schema.modeleMessage.nom, NOM_MODELE_RAPPEL_RDV));
+  if (m && !m.actif) return null;
+  const [c] = await db.select({ whatsapp: schema.client.whatsapp }).from(schema.dossier).innerJoin(schema.client, eq(schema.client.id, schema.dossier.clientId)).where(eq(schema.dossier.id, r.dossierId));
+  if (!c?.whatsapp) return null;
+  const { contexteDossier } = await import('@/lib/modeles/service');
+  const { rendreMessage } = await import('@/lib/modeles/variables');
+  const ctx = {
+    ...(await contexteDossier(r.dossierId, { id: r.referentId ?? '', nom: 'NEXCLEAN' })),
+    'rendezvous.type': RDV_TYPES[r.type].toLowerCase(),
+    'rendezvous.date': libelleDebut(r.debut),
+    'rendezvous.lieu': r.lieu ?? (r.type === 'appel' ? 'par téléphone' : 'à préciser'),
+  };
+  const issue = await envoyerRappelAuClient({ numero: c.whatsapp, dossierId: r.dossierId, texte: rendreMessage(m?.texte ?? MODELE_RAPPEL_RDV, ctx).trim(), nomModeleInterne: NOM_MODELE_RAPPEL_RDV, ctx }, maintenant);
+  await journaliser({ acteurType: 'systeme', action: 'rendez_vous.rappel_client', objetType: 'rendez_vous', objetId: String(r.id), details: { repere, statut: issue.statut, ...(issue.statut === 'envoye' ? {} : { raison: issue.raison }) } });
+  return issue.statut === 'envoye' ? 'Le client a reçu un rappel sur WhatsApp.' : `Le client n’a pas reçu de rappel WhatsApp (${issue.raison}) : pensez à le prévenir.`;
+}
+
+/**
+ * Rappels la veille à 18 h et 1 h avant (in-app + e-mail) au référent et aux participants, et
+ * rappel WhatsApp au client (la veille, ou 1 h avant pour un rendez-vous pris le jour même),
  * puis signalement des rendez-vous à clôturer. Idempotent : clés de notification, dont l'heure
  * du rendez-vous (une replanification réarme les rappels).
  */
@@ -230,12 +274,14 @@ export async function rappelerRendezVous(maintenant = new Date()): Promise<{ rap
     const destinataires = [r.referentId, ...r.participants];
     for (const cle of rappelsDus(r, maintenant)) {
       const quand = cle === 'veille' ? `Demain à ${libelleHeure(r.debut)}` : `Dans 1 h (${libelleHeure(r.debut)})`;
+      // Un échec côté client n'empêche jamais le rappel de l'équipe.
+      const client = rappelClientDu(r, cle) ? await rappelerClient(r, cle, maintenant).catch((e) => (console.error('[rendez-vous] rappel client', r.id, e), null)) : null;
       await notifier({
         destinataires,
         type: 'rappel_rendez_vous',
         dossierId: r.dossierId,
         titre: `${quand} : ${RDV_TYPES[r.type].toLowerCase()} ${r.numero}`,
-        texte: `${RDV_TYPES[r.type]} — ${r.client}${r.ville ? ` (${r.ville})` : ''}\n${libelleDebut(r.debut)}${r.lieu ? `\nLieu : ${r.lieu}` : ''}`,
+        texte: `${RDV_TYPES[r.type]} — ${r.client}${r.ville ? ` (${r.ville})` : ''}\n${libelleDebut(r.debut)}${r.lieu ? `\nLieu : ${r.lieu}` : ''}${client ? `\n${client}` : ''}`,
         lien: `/admin/dossiers/${r.dossierId}`,
         cle: `rdv:${r.id}:${cle}:${r.debut.toISOString()}`,
         email: true,

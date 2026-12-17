@@ -63,6 +63,15 @@ export function rappelsDus(rdv: { statut: RdvStatut; debut: Date; planifieLe: Da
   return dus;
 }
 
+/**
+ * RG-02 : le client reçoit un seul rappel, celui de la veille ; celui d'1 h avant seulement si le
+ * rendez-vous a été (re)planifié après l'heure du rappel de la veille.
+ */
+export function rappelClientDu(rdv: { debut: Date; planifieLe: Date }, cle: CleRappel): boolean {
+  if (cle === 'veille') return true;
+  return rdv.planifieLe >= echeancesRappel(rdv.debut)[0]!.quand;
+}
+
 /** RG-02 : rendez-vous passé, toujours « prévu » 24 h après sa fin. */
 export function estACloturer(rdv: { statut: RdvStatut; debut: Date; dureeMinutes: number }, maintenant: Date): boolean {
   return rdv.statut === 'prevu' && rdv.debut.getTime() + rdv.dureeMinutes * 60_000 + DELAI_A_CLOTURER_MS <= maintenant.getTime();

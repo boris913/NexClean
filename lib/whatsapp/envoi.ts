@@ -64,7 +64,7 @@ async function enregistrerSortant(conv: { id: number; dossierId: number | null }
   // Seule une réponse humaine rend la conversation « traitée » et suspend l'automate (RG-08).
   if (!o.automatique) await db.update(schema.conversation).set({ dernierSortantLe: maintenant }).where(eq(schema.conversation.id, conv.id));
   if (conv.dossierId) {
-    await db.insert(schema.evenementDossier).values({ dossierId: conv.dossierId, auteurId: o.auteurId, type: 'whatsapp', horodatage: maintenant, commentaire: `${o.automatique ? 'Réponse automatique WhatsApp' : 'WhatsApp envoyé'}${o.modele ? ` (modèle ${o.modele})` : ''} : ${o.texte.slice(0, 500)}` });
+    await db.insert(schema.evenementDossier).values({ dossierId: conv.dossierId, auteurId: o.auteurId, type: 'whatsapp', horodatage: maintenant, commentaire: `${o.automatique ? 'Message automatique WhatsApp' : 'WhatsApp envoyé'}${o.modele ? ` (modèle ${o.modele})` : ''} : ${o.texte.slice(0, 500)}` });
     if (!o.automatique) await db.update(schema.dossier).set({ derniereActionLe: maintenant }).where(eq(schema.dossier.id, conv.dossierId));
   }
 }
@@ -210,16 +210,20 @@ async function variablesAutomatiques(dossierId: number | null, maintenant: Date)
 export async function repondreAutomatiquement(conversationId: number, texte: string, entrantPrecedentLe: Date | null, maintenant = new Date()): Promise<'stop' | 'accuse' | 'mot_cle' | null> {
   try {
     const [c] = await getDb().select().from(schema.conversation).where(eq(schema.conversation.id, conversationId));
-    if (!c || c.candidatId) return null;
+    if (!c) return null;
     if (estStop(texte)) {
       await getDb()
         .insert(schema.consentementWhatsapp)
         .values({ numero: c.numero, retireLe: maintenant, canal: 'whatsapp', majLe: maintenant })
         .onConflictDoUpdate({ target: schema.consentementWhatsapp.numero, set: { retireLe: maintenant, majLe: maintenant } });
-      await journaliser({ acteurType: 'client', action: 'whatsapp.stop', objetType: 'consentement', objetId: c.numero, details: { texte } });
+      await journaliser({ acteurType: c.candidatId ? 'candidat' : 'client', action: 'whatsapp.stop', objetType: 'consentement', objetId: c.numero, details: { texte } });
+      // RG-09 : un candidat aussi ; sa demande figure dans l'historique de sa fiche.
+      if (c.candidatId) await journaliser({ acteurType: 'candidat', action: 'candidat.whatsapp_stop', objetType: 'candidat', objetId: c.candidatId, details: { numero: c.numero, texte } });
       await envoyerAutomatique(c, 'C’est noté : vous ne recevrez plus de messages promotionnels de NEXCLEAN. Vous pouvez toujours nous écrire ici pour toute demande.', maintenant);
       return 'stop';
     }
+    // Les réponses automatiques (accusé, mots-clés) visent les clients : un candidat est suivi par son référent.
+    if (c.candidatId) return null;
     const suspension = await lireParametre('wa_suspension_heures');
     if (automateSuspendu(c, maintenant, suspension)) return null;
     const v = await variablesAutomatiques(c.dossierId, maintenant);
@@ -305,6 +309,19 @@ export async function envoyerAuClient(
   a: Acteur,
   maintenant = new Date(),
 ): Promise<IssueEnvoiClient> {
+  return envoyerPrepareAuClient(p, { auteurId: a.id, automatique: false }, maintenant);
+}
+
+/** COM1-02 RG-02 : rappel de rendez-vous au client, tracé comme message automatique (ne suspend pas l'automate). */
+export async function envoyerRappelAuClient(p: { numero: string; dossierId: number; texte: string; nomModeleInterne: string; ctx: Record<string, string | undefined> }, maintenant = new Date()): Promise<IssueEnvoiClient> {
+  return envoyerPrepareAuClient(p, { auteurId: null, automatique: true }, maintenant);
+}
+
+async function envoyerPrepareAuClient(
+  p: { numero: string; dossierId: number; texte: string; nomModeleInterne?: string; ctx?: Record<string, string | undefined> },
+  o: { auteurId: string | null; automatique: boolean },
+  maintenant: Date,
+): Promise<IssueEnvoiClient> {
   if (!envoiActif()) return { statut: 'manuel', raison: 'Envoi WhatsApp depuis le Back-Office non activé.' };
   const db = getDb();
   await db.insert(schema.conversation).values({ numero: p.numero, dossierId: p.dossierId }).onConflictDoNothing({ target: schema.conversation.numero });
@@ -314,7 +331,7 @@ export async function envoyerAuClient(
   try {
     if (fenetreOuverte(c!.dernierEntrantLe, maintenant)) {
       const waId = await posterMessage(p.numero, { type: 'text', text: { body: p.texte, preview_url: true } });
-      await enregistrerSortant(conv, { waId, texte: p.texte, auteurId: a.id, automatique: false }, maintenant);
+      await enregistrerSortant(conv, { waId, texte: p.texte, auteurId: o.auteurId, automatique: o.automatique }, maintenant);
       return { statut: 'envoye' };
     }
     const [m] = p.nomModeleInterne
@@ -323,7 +340,7 @@ export async function envoyerAuClient(
     if (!m || m.metaCategorie === 'marketing') return { statut: 'manuel', raison: 'Le client n’a pas écrit depuis plus de 24 h et aucun modèle Meta approuvé ne correspond.' };
     const params = m.metaParametres.map((v) => ({ type: 'text', text: (p.ctx?.[v] ?? '').slice(0, 1000) || '-' }));
     const waId = await posterMessage(p.numero, { type: 'template', template: { name: m.metaNom!, language: { code: m.metaLangue }, ...(params.length ? { components: [{ type: 'body', parameters: params }] } : {}) } });
-    await enregistrerSortant(conv, { waId, texte: p.texte, auteurId: a.id, automatique: false, modele: m.metaNom, categorie: (m.metaCategorie as 'utility' | null) ?? 'utility' }, maintenant);
+    await enregistrerSortant(conv, { waId, texte: p.texte, auteurId: o.auteurId, automatique: o.automatique, modele: m.metaNom, categorie: (m.metaCategorie as 'utility' | null) ?? 'utility' }, maintenant);
     return { statut: 'envoye' };
   } catch (e) {
     console.error('[whatsapp] envoi au client', p.dossierId, e);
@@ -331,7 +348,7 @@ export async function envoyerAuClient(
   }
 }
 
-// ─── Envoi à un candidat, depuis sa fiche (COM2-02 RG-11) ─────
+// ─── Envoi depuis le Back-Office, client ou candidat (COM2-02 RG-11) ─
 
 /** État du canal pour un numéro : envoi configuré, et fin de la fenêtre de texte libre si elle est ouverte. */
 export async function etatEnvoi(numero: string, maintenant = new Date()): Promise<{ actif: boolean; finFenetre: Date | null }> {
@@ -340,20 +357,29 @@ export async function etatEnvoi(numero: string, maintenant = new Date()): Promis
   return { actif: envoiActif(), finFenetre: entrant && fenetreOuverte(entrant, maintenant) ? new Date(entrant.getTime() + FENETRE_SERVICE_MS) : null };
 }
 
+/** Message préparé dans le Back-Office (modèle interne rendu, éventuellement retouché). */
+interface MessagePrepare {
+  numero: string;
+  texte: string;
+  /** Modèle interne d'origine : sa version approuvée par Meta part hors de la fenêtre de 24 h. */
+  nomModele: string;
+  ctx: ContexteMessage;
+  /** Appliqué au texte conservé (liens d'accès, liens de réinitialisation). */
+  masquer?: (texte: string) => string;
+  /** Hors fenêtre, refus explicite plutôt que l'envoi d'un modèle (ex. message avec lien d'accès). */
+  horsFenetreInterdit?: string;
+}
+
 /**
- * Envoie un message à un candidat, l'appelant ayant vérifié les droits et l'état du compte.
- * Dans la fenêtre de 24 h : le texte tel quel. Au-delà : le modèle Meta approuvé `nomModele`, à
- * condition que le texte soit celui du modèle (Meta n'envoie que le texte approuvé : un message
- * modifié ne doit pas être remplacé en silence). `masquer` s'applique au texte conservé.
+ * COM2-02 RG-11 : dans la fenêtre de 24 h, le texte tel quel ; au-delà, le modèle Meta approuvé
+ * `nomModele`, à condition que le texte soit celui du modèle (Meta n'envoie que le texte approuvé :
+ * un message modifié ne doit pas être remplacé en silence). Lève ErreurEnvoi (avec le repli wa.me).
  */
-export async function envoyerAuCandidat(
-  p: { numero: string; candidatId: number; texte: string; nomModele: string; ctx: ContexteMessage; masquer: (texte: string) => string },
-  a: Acteur,
-  maintenant = new Date(),
-): Promise<{ waId: string; modeleMeta: string | null }> {
+async function envoyerMessagePrepare(p: MessagePrepare, qui: string, maintenant: Date): Promise<{ waId: string; modele: { metaNom: string; categorie: 'utility' | 'marketing' | 'authentication' } | null }> {
   const db = getDb();
   const repli = lienWaMe(p.numero, p.texte);
   if (!envoiActif()) throw new ErreurEnvoi('L’envoi WhatsApp depuis le Back-Office n’est pas encore activé.', repli);
+  if (!p.texte.trim()) throw new ErreurEnvoi('Message vide.', repli);
   const [existante] = await db.select().from(schema.conversation).where(eq(schema.conversation.numero, p.numero));
 
   let contenu: Contenu;
@@ -361,22 +387,31 @@ export async function envoyerAuCandidat(
   if (fenetreOuverte(existante?.dernierEntrantLe ?? null, maintenant)) {
     contenu = { type: 'text', text: { body: p.texte, preview_url: true } };
   } else {
+    if (p.horsFenetreInterdit) throw new ErreurEnvoi(p.horsFenetreInterdit, repli);
     const [m] = await db.select().from(schema.modeleMessage).where(and(eq(schema.modeleMessage.nom, p.nomModele), eq(schema.modeleMessage.actif, true)));
-    if (!m?.metaNom || m.metaStatut !== 'APPROVED') throw new ErreurEnvoi('Le candidat n’a pas écrit sur WhatsApp depuis 24 h : seul un modèle approuvé par Meta peut être envoyé.', repli);
-    if (rendreMessage(m.texte, p.ctx).trim() !== p.texte) throw new ErreurEnvoi('Le candidat n’a pas écrit sur WhatsApp depuis 24 h : le modèle doit être envoyé sans modification.', repli);
+    if (!m?.metaNom || m.metaStatut !== 'APPROVED') throw new ErreurEnvoi(`${qui} n’a pas écrit sur WhatsApp depuis 24 h : seul un modèle approuvé par Meta peut être envoyé.`, repli);
+    if (rendreMessage(m.texte, p.ctx).trim() !== p.texte.trim()) throw new ErreurEnvoi(`${qui} n’a pas écrit sur WhatsApp depuis 24 h : le modèle doit être envoyé sans modification.`, repli);
     const categorie = (m.metaCategorie?.toLowerCase() ?? 'utility') as 'utility' | 'marketing' | 'authentication';
     if (categorie === 'marketing') await verifierMarketing(p.numero, existante?.id ?? 0, maintenant);
     const params = m.metaParametres.map((v) => ({ type: 'text', text: (p.ctx[v as Variable] ?? '').slice(0, 1000) || '-' }));
     contenu = { type: 'template', template: { name: m.metaNom, language: { code: m.metaLangue }, ...(params.length ? { components: [{ type: 'body', parameters: params }] } : {}) } };
     modele = { metaNom: m.metaNom, categorie };
   }
-
-  let waId: string;
   try {
-    waId = await posterMessage(p.numero, contenu);
+    return { waId: await posterMessage(p.numero, contenu), modele };
   } catch (e) {
     throw new ErreurEnvoi(`Échec de l’envoi (${e instanceof Error ? e.message : e}).`, repli);
   }
+}
+
+/** Envoi à un candidat, l'appelant ayant vérifié les droits et l'état du compte. */
+export async function envoyerAuCandidat(
+  p: { numero: string; candidatId: number; texte: string; nomModele: string; ctx: ContexteMessage; masquer: (texte: string) => string; horsFenetreInterdit?: string },
+  a: Acteur,
+  maintenant = new Date(),
+): Promise<{ waId: string; modeleMeta: string | null }> {
+  const db = getDb();
+  const { waId, modele } = await envoyerMessagePrepare(p, 'Le candidat', maintenant);
   // La conversation porte le candidat : sa réponse n'ouvrira pas de Dossier client (COM2-01 §5).
   await db.insert(schema.conversation).values({ numero: p.numero, candidatId: p.candidatId }).onConflictDoNothing({ target: schema.conversation.numero });
   await db
@@ -387,6 +422,29 @@ export async function envoyerAuCandidat(
   // Jamais consigné sur un Dossier, même si ce numéro est aussi celui d'un client.
   await enregistrerSortant({ id: conv!.id, dossierId: null }, { waId, texte: p.masquer(p.texte), auteurId: a.id, automatique: false, modele: modele?.metaNom, categorie: modele?.categorie }, maintenant);
   return { waId, modeleMeta: modele?.metaNom ?? null };
+}
+
+/**
+ * Envoi au client d'un Dossier depuis sa fiche (même règle que pour un candidat), l'appelant ayant
+ * vérifié les droits. Le message est consigné sur ce Dossier (historique « WhatsApp envoyé »).
+ */
+export async function envoyerAuClientDuDossier(
+  p: { numero: string; dossierId: number; texte: string; nomModele: string; ctx: ContexteMessage; masquer?: (texte: string) => string; horsFenetreInterdit?: string },
+  a: Acteur,
+  maintenant = new Date(),
+): Promise<{ waId: string; modeleMeta: string | null }> {
+  const db = getDb();
+  const { waId, modele } = await envoyerMessagePrepare(p, 'Le client', maintenant);
+  await db.insert(schema.conversation).values({ numero: p.numero, dossierId: p.dossierId }).onConflictDoNothing({ target: schema.conversation.numero });
+  const [conv] = await db.select({ id: schema.conversation.id }).from(schema.conversation).where(eq(schema.conversation.numero, p.numero));
+  await enregistrerSortant({ id: conv!.id, dossierId: p.dossierId }, { waId, texte: (p.masquer ?? ((t) => t))(p.texte), auteurId: a.id, automatique: false, modele: modele?.metaNom, categorie: modele?.categorie }, maintenant);
+  return { waId, modeleMeta: modele?.metaNom ?? null };
+}
+
+/** Modèles internes dont la version Meta est approuvée (envoi possible hors fenêtre de 24 h). */
+export async function nomsModelesApprouves(): Promise<Set<string>> {
+  const r = await getDb().select({ nom: schema.modeleMessage.nom }).from(schema.modeleMessage).where(and(eq(schema.modeleMessage.actif, true), eq(schema.modeleMessage.metaStatut, 'APPROVED'), sql`${schema.modeleMessage.metaNom} is not null`));
+  return new Set(r.map((x) => x.nom));
 }
 
 /** Statut de remise (Meta) des messages envoyés, par identifiant WhatsApp. */

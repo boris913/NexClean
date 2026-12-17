@@ -268,12 +268,19 @@ export function BoutonsDevis({
   );
 }
 
-/** RG-10 : ouvre WhatsApp avec le modèle « Envoi du devis » ; le message est noté dans l'historique. */
-export function OuvrirWhatsApp({ dossierId, devisId, numero, texte: initial }: { dossierId: number; devisId: number; numero: string; texte: string }) {
+/**
+ * RG-10 : ouvre WhatsApp avec le modèle « Envoi du devis » ; le message est noté dans l'historique.
+ * COM2-02 RG-05 : si le message est déjà parti par l'API, il est signalé et le bouton passe en
+ * « Renvoyer » (replié), pour éviter un double envoi.
+ */
+export function OuvrirWhatsApp({ dossierId, devisId, numero, texte: initial, dejaEnvoye }: { dossierId: number; devisId: number; numero: string; texte: string; dejaEnvoye?: { libelle: string; echec: boolean } | null }) {
   const { lancer, retour } = useAction();
   const [texte, setTexte] = useState(initial);
+  const renvoi = !!dejaEnvoye && !dejaEnvoye.echec;
   return (
-    <Volet titre="Envoyer sur WhatsApp (modèle « Envoi du devis »)" ouvert>
+    <>
+    {dejaEnvoye && <Alerte type={dejaEnvoye.echec ? 'erreur' : 'info'}>{dejaEnvoye.libelle}</Alerte>}
+    <Volet titre={renvoi ? 'Renvoyer sur WhatsApp depuis votre téléphone' : 'Envoyer sur WhatsApp (modèle « Envoi du devis »)'} ouvert={!renvoi}>
       {retour}
       <textarea aria-label="Message WhatsApp" rows={8} value={texte} onChange={(e) => setTexte(e.target.value)} className={classeChamp} />
       <a
@@ -288,6 +295,7 @@ export function OuvrirWhatsApp({ dossierId, devisId, numero, texte: initial }: {
         Ouvrir WhatsApp
       </a>
     </Volet>
+    </>
   );
 }
 

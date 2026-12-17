@@ -4,6 +4,7 @@
 import { useState, type ReactNode } from 'react';
 import { Alerte, classeBouton, classeChamp, classeLibelle, type ResultatAction } from '@/components/backoffice/ui';
 import type { StatutProposition } from '@/lib/propositions/domaine';
+import { BoutonsEnvoiWhatsApp, consigneEnvoi, type CanalWhatsApp } from '@/components/backoffice/EnvoiWhatsApp';
 import * as actions from './propositions/actions';
 
 function useAction() {
@@ -21,7 +22,6 @@ function useAction() {
 }
 
 const classeFichier = 'block w-full text-sm file:mr-3 file:min-h-11 file:px-4 file:rounded-lg file:border-0 file:bg-primary-light file:text-primary-dark';
-const classeWhatsApp = `${classeBouton('principal', true)} !bg-whatsapp !text-ink-900 hover:!bg-whatsapp-hover text-center`;
 const aujourdhui = () => new Date(Date.now() + 3_600_000).toISOString().slice(0, 10);
 
 /** Bloc repliable : garde la carte compacte sur mobile. */
@@ -359,9 +359,13 @@ function LienTemporaire({ dossierId, propositionId }: { dossierId: number; propo
 
 /** « Envoyer sur WhatsApp » : modèles de proposition (au candidat ou au client). */
 function MessageWhatsApp({ dossierId, propositionId, modeles }: { dossierId: number; propositionId: number; modeles: ModeleProposition[] }) {
-  const { lancer, envoi, retour, setR } = useAction();
+  const { envoi, retour, setR } = useAction();
   const [nom, setNom] = useState('');
-  const [message, setMessage] = useState<{ texte: string; numero: string | null } | null>(null);
+  const [message, setMessage] = useState<{ texte: string; numero: string | null; canal: CanalWhatsApp; approuve: boolean } | null>(null);
+  const destinataire = modeles.find((m) => m.nom === nom)?.destinataire ?? 'candidat';
+  const direct = !!message && message.canal.actif && (!!message.canal.finFenetre || message.approuve);
+  // Hors fenêtre, Meta n'envoie que le texte approuvé : il n'est pas modifiable.
+  const fige = direct && !message?.canal.finFenetre;
   return (
     <Volet titre="Envoyer sur WhatsApp">
       {retour}
@@ -386,7 +390,7 @@ function MessageWhatsApp({ dossierId, propositionId, modeles }: { dossierId: num
             const r = await actions.preparerMessage(dossierId, propositionId, nom);
             if (!r.ok) return setR(r);
             setR(null);
-            setMessage({ texte: r.texte, numero: r.numero });
+            setMessage({ texte: r.texte, numero: r.numero, canal: r.canal, approuve: r.approuve });
           }}
         >
           Préparer le message
@@ -394,17 +398,24 @@ function MessageWhatsApp({ dossierId, propositionId, modeles }: { dossierId: num
       )}
       {message && (
         <>
-          <textarea aria-label="Aperçu du message" rows={8} value={message.texte} onChange={(e) => setMessage({ ...message, texte: e.target.value })} className={classeChamp} />
+          <textarea aria-label="Aperçu du message" rows={8} readOnly={fige} value={message.texte} onChange={(e) => setMessage({ ...message, texte: e.target.value })} className={`${classeChamp} ${fige ? 'bg-ink-50' : ''}`} />
           {message.numero ? (
-            <a
-              href={`https://wa.me/${message.numero.replace(/^\+/, '')}?text=${encodeURIComponent(message.texte)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => void lancer(() => actions.noterWhatsApp(dossierId, propositionId, nom, message.texte))}
-              className={classeWhatsApp}
-            >
-              Ouvrir WhatsApp
-            </a>
+            <>
+              <p className="text-xs text-ink-500">{consigneEnvoi(message.canal, message.approuve, destinataire)}</p>
+              <BoutonsEnvoiWhatsApp
+                numero={message.numero}
+                texte={message.texte}
+                direct={direct}
+                envoyer={() => actions.envoyerWhatsApp(dossierId, propositionId, nom, message.texte)}
+                noter={() => actions.noterWhatsApp(dossierId, propositionId, nom, message.texte)}
+                onEnvoye={() => {
+                  // Formulaire refermé : pas de double envoi.
+                  setNom('');
+                  setMessage(null);
+                  setR({ ok: true, message: 'Message envoyé. Sa remise s’affiche dans la messagerie.' });
+                }}
+              />
+            </>
           ) : (
             <Alerte type="info">Aucun numéro WhatsApp pour ce destinataire.</Alerte>
           )}

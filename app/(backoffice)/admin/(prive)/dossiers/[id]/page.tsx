@@ -24,6 +24,7 @@ import { getDb } from '@/lib/db';
 import { evaluerCandidats } from '@/lib/dossiers/attribution';
 import { contexteDossier, listerModeles } from '@/lib/modeles/service';
 import { rendreMessage } from '@/lib/modeles/variables';
+import { etatEnvoi, nomsModelesApprouves } from '@/lib/whatsapp/envoi';
 import { estFinal } from '@/lib/dossiers/statuts';
 import { peutAccederVivier } from '@/lib/candidats/acces';
 import { lienTrouverCandidats } from '@/lib/candidats/recherche';
@@ -114,10 +115,13 @@ export default async function PageDossier({ params, searchParams }: { params: Pr
   const modeles =
     onglet === 'resume' && traiter
       ? await (async () => {
-          const ctx = await contexteDossier(d.id, { id: c.id, nom: c.nom });
-          return (await listerModeles({ type: d.type, actifsSeulement: true, soldeImpaye: !!ctx['solde.facture'] })).map((m) => ({ id: m.id, nom: m.nom, texte: rendreMessage(m.texte, ctx) }));
+          const [ctx, approuves] = await Promise.all([contexteDossier(d.id, { id: c.id, nom: c.nom }), nomsModelesApprouves()]);
+          return (await listerModeles({ type: d.type, actifsSeulement: true, soldeImpaye: !!ctx['solde.facture'] })).map((m) => ({ nom: m.nom, texte: rendreMessage(m.texte, ctx), approuve: approuves.has(m.nom) }));
         })()
       : [];
+  // COM2-02 RG-11 : envoi direct possible (API configurée, fenêtre de 24 h ou modèle approuvé).
+  const etat = onglet === 'resume' && traiter ? await etatEnvoi(client.whatsapp) : null;
+  const canal = { actif: etat?.actif ?? false, finFenetre: etat?.finFenetre ? formatHorodatage(etat.finFenetre) : null };
   // Dossier sans référent : l'attribution est l'action principale (en tête) ; sinon en fin de résumé.
   const reaffectation = peutReaffecter ? <A.Reaffecter dossierId={d.id} referentActuel={d.referentId} candidats={candidats.map(({ id, nom, charge, raisons }) => ({ id, nom, charge, raisons }))} /> : null;
   // MVP2-02 RG-16 : « Trouver des candidats » depuis une ligne de poste (accès au vivier requis).
@@ -198,7 +202,7 @@ export default async function PageDossier({ params, searchParams }: { params: Pr
                 {client.autreTelephone && (<><dt className="text-ink-500">Autre tél.</dt><dd><a className="text-primary" href={`tel:${client.autreTelephone}`}>{formaterTelephone(client.autreTelephone)}</a></dd></>)}
                 {client.email && (<><dt className="text-ink-500">E-mail</dt><dd className="break-all">{client.email}</dd></>)}
               </dl>
-              {traiter && modeles.length > 0 && <A.EnvoyerWhatsApp dossierId={d.id} numero={client.whatsapp} modeles={modeles} />}
+              {traiter && <A.EnvoyerWhatsApp dossierId={d.id} numero={client.whatsapp} modeles={modeles} canal={canal} />}
               {traiter && coordonneesDifferentes && recu && <A.CoordonneesRecues dossierId={d.id} clientId={client.id} recu={{ nom: recu.nom ?? null, contact: recu.contact ?? null, email: recu.email ?? null }} />}
             </Carte>
             <Carte titre="Lieu et besoin">

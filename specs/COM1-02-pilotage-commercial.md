@@ -14,6 +14,8 @@ ADR de référence : 0007, 0018, 0020. Réutilise Dossiers, Devis, Factures et E
 
 **RG-02** Rappel in-app + e-mail au référent la veille à 18 h et 1 h avant. Un rendez-vous passé resté `prevu` 24 h après remonte dans « À relancer ».
 
+Le **client** reçoit un rappel WhatsApp (modèle « Rappel de rendez-vous », variables `rendezvous.type`, `rendezvous.date`, `rendezvous.lieu`) : la veille à 18 h, ou 1 h avant pour un rendez-vous pris après 18 h la veille ; un seul par heure de rendez-vous (une replanification le réarme). Dans la fenêtre de 24 h : texte ; sinon le modèle approuvé par Meta ; sinon rien, et le rappel du référent précise que le client n'a pas été prévenu. Désactiver le modèle coupe le rappel au client.
+
 **RG-03** Vue agenda (jour / semaine) filtrable par référent et par ville.
 
 ## 3. Contrat
@@ -51,5 +53,6 @@ ADR de référence : 0007, 0018, 0020. Réutilise Dossiers, Devis, Factures et E
 ## 6. Critères d'acceptation
 
 - **RG-02** — *Étant donné* un rendez-vous prévu demain à 10 h, *alors* le référent reçoit un rappel aujourd'hui à 18 h et demain à 9 h.
+- **RG-02** — *Étant donné* le modèle « Rappel de rendez-vous » approuvé par Meta, *alors* le client reçoit un seul rappel, aujourd'hui à 18 h.
 - **RG-06** — *Étant donné* 10 Dossiers créés et 4 devis acceptés sur la période, *alors* le taux de transformation affiché est 40 %.
 - **RG-09** — *Étant donné* le lundi 7 h, *alors* le rapport de la semaine du lundi au dimanche précédents est envoyé une seule fois (relance idempotente).

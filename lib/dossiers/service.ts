@@ -383,6 +383,27 @@ export async function noterMessageWhatsApp(dossierId: number, modele: string, te
   });
 }
 
+/** Choix « Message libre » de la fiche : texte saisi, envoyé seulement dans la fenêtre de 24 h. */
+export const MESSAGE_LIBRE = 'Message libre';
+
+/**
+ * COM2-02 RG-11 : envoi direct au client depuis la fiche (modèle du Dossier ou message libre), par
+ * l'API WhatsApp ; consigné dans l'historique (« WhatsApp envoyé »). Lève ErreurEnvoi avec le repli wa.me.
+ */
+export async function envoyerWhatsAppDossier(dossierId: number, modele: string, texteMessage: string, a: Acteur & { nom: string }, maintenant = new Date()): Promise<void> {
+  const nom = z.string().trim().min(1).max(80).parse(modele);
+  const t = z.string().trim().min(1, 'Message vide').max(4000).parse(texteMessage);
+  const d = await getDb().transaction((tx) => chargerPourEcriture(tx, dossierId, a));
+  const [client] = await getDb().select({ whatsapp: schema.client.whatsapp }).from(schema.client).where(eq(schema.client.id, d.clientId));
+  if (!client?.whatsapp) throw new ErreurMetier('Aucun numéro WhatsApp pour ce client.');
+  const { contexteDossier, listerModeles } = await import('@/lib/modeles/service');
+  const ctx = await contexteDossier(dossierId, { id: a.id, nom: a.nom });
+  // Seuls les modèles proposés pour ce Dossier, ou un message libre.
+  if (nom !== MESSAGE_LIBRE && !(await listerModeles({ type: d.type, actifsSeulement: true, soldeImpaye: !!ctx['solde.facture'] })).some((m) => m.nom === nom)) throw new ErreurMetier('Modèle introuvable.');
+  const { envoyerAuClientDuDossier } = await import('@/lib/whatsapp/envoi');
+  await envoyerAuClientDuDossier({ numero: client.whatsapp, dossierId, texte: t, nomModele: nom, ctx }, a, maintenant);
+}
+
 /** Statuts antérieurs à « Devis envoyé » : changement de type autorisé (MVP1-02 §10). */
 const STATUTS_TYPE_MODIFIABLE: Statut[] = ['nouvelle_demande', 'attribuee', 'en_qualification', 'a_completer', 'devis_pret'];
 

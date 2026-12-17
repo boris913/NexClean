@@ -149,6 +149,17 @@ export async function noterWhatsApp(id: number, modele: string, texte: string) {
   });
 }
 
+/** COM2-02 RG-11 : envoi direct au client par l'API WhatsApp (sinon le formulaire propose wa.me). */
+export async function envoyerWhatsApp(id: number, modele: string, texte: string) {
+  return executer(async () => {
+    const c = await exigerCollaborateur({ permission: 'dossier.traiter' });
+    await svc.envoyerWhatsAppDossier(id, modele, texte, { id: c.id, roles: c.roles, ip: c.ip, nom: c.nom });
+    rafraichir(id);
+    revalidatePath('/admin/messagerie/[id]', 'page');
+    return 'Message envoyé au client. Sa remise s’affiche dans la messagerie.';
+  });
+}
+
 // ─── Rendez-vous (COM1-02 RG-01) ──────────────────────────────
 
 export async function planifierRendezVous(dossierId: number, entree: rdv.SaisieRendezVous) {
