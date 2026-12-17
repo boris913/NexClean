@@ -64,7 +64,7 @@ export function ProposerPourDossier({ candidatId, dossiers }: { candidatId: numb
         <span>Le client autorise à montrer le salaire au candidat</span>
       </label>
       <button type="submit" disabled={envoi || !dossierId || !ligneId} className={classeBouton('principal', true)}>Proposer</button>
-      <p className="text-xs text-ink-500">La proposition attend l’accord du candidat avant toute transmission au client.</p>
+      <p className="text-xs text-ink-500">Le candidat est prévenu par WhatsApp (et e-mail s’il en a un). La proposition attend son accord avant toute transmission au client.</p>
     </form>
   );
 }

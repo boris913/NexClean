@@ -252,11 +252,25 @@ export async function noterWhatsAppCandidat(candidatId: number, modele: string, 
   await journaliser({ acteurType: 'collaborateur', acteurId: a.id, ip: a.ip ?? null, action: 'candidat.whatsapp_prepare', objetType: 'candidat', objetId: candidatId, details: { modele: nom, texte: masquerLienReinitialisation(t) } });
 }
 
+/** COM2-02 RG-11 : ce qu'il faut pour écrire à ce candidat (modèles remplis, état du canal), sur la fiche et dans la messagerie. */
+export async function preparerEnvoiCandidat(c: { prenom: string; nom: string; referentId: string | null }, numero: string, utilisateur: { id: string; nom: string }) {
+  const { etatEnvoi } = await import('@/lib/whatsapp/envoi');
+  const [ctx, modeles, canal] = await Promise.all([contexteCandidat(c, utilisateur), listerModelesCandidat(), etatEnvoi(numero)]);
+  return { canal, modeles: modeles.filter((m) => !utiliseLienReinitialisation(m.texte)).map((m) => ({ ...m, texte: rendreMessage(m.texte, ctx) })) };
+}
+
+/** Candidat d'une conversation WhatsApp, pour lui répondre : null s'il ne peut plus recevoir de message à ce numéro. */
+export async function candidatJoignable(candidatId: number, numero: string) {
+  const [c] = await getDb().select().from(schema.candidat).where(eq(schema.candidat.id, candidatId));
+  if (!c || c.supprimeLe || c.suppressionDemandeeLe || (numero !== c.whatsapp && numero !== c.telephone)) return null;
+  return { prenom: c.prenom, nom: c.nom, referentId: c.referentId };
+}
+
 /**
  * COM2-02 RG-11 : message réellement envoyé au candidat par l'API WhatsApp. Le journal garde
  * l'identifiant Meta, pour afficher la remise effective dans l'historique de la fiche.
  */
-export async function envoyerWhatsAppCandidat(candidatId: number, modele: string, texte: string, a: ActeurVivier & { nom: string }, maintenant = new Date()): Promise<void> {
+export async function envoyerWhatsAppCandidat(candidatId: number, modele: string, texte: string, a: ActeurVivier & { nom: string }, o: { numero?: string; maintenant?: Date } = {}): Promise<void> {
   await exigerVivier(a, 'candidat.traiter');
   const nom = modele.trim().slice(0, 80);
   const t = texte.trim();
@@ -265,10 +279,12 @@ export async function envoyerWhatsAppCandidat(candidatId: number, modele: string
   const [c] = await getDb().select().from(schema.candidat).where(eq(schema.candidat.id, candidatId));
   if (!c || c.supprimeLe) throw new ErreurMetier('Candidat introuvable.');
   if (c.suppressionDemandeeLe) throw new ErreurMetier('La suppression de ce compte est en cours.');
-  const numero = c.whatsapp ?? c.telephone;
+  const numero = o.numero ?? c.whatsapp ?? c.telephone;
   if (!numero) throw new ErreurMetier('Aucun numéro WhatsApp pour ce candidat.');
+  // Réponse depuis la messagerie : au numéro de la conversation, s'il est toujours celui du candidat.
+  if (numero !== c.whatsapp && numero !== c.telephone) throw new ErreurMetier('Ce numéro n’est plus celui du candidat.');
   const { envoyerAuCandidat } = await import('@/lib/whatsapp/envoi');
-  const { waId, modeleMeta } = await envoyerAuCandidat({ numero, candidatId, texte: t, nomModele: nom, ctx: await contexteCandidat(c, a), masquer: masquerLienReinitialisation }, a, maintenant);
+  const { waId, modeleMeta } = await envoyerAuCandidat({ numero, candidatId, texte: t, nomModele: nom, ctx: await contexteCandidat(c, a), masquer: masquerLienReinitialisation }, a, o.maintenant);
   await journaliser({ acteurType: 'collaborateur', acteurId: a.id, ip: a.ip ?? null, action: 'candidat.whatsapp_envoye', objetType: 'candidat', objetId: candidatId, details: { modele: nom, texte: masquerLienReinitialisation(t), waId, modeleMeta } });
 }
 

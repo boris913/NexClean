@@ -16,6 +16,9 @@ import { listerModeles, contexteDossier } from '@/lib/modeles/service';
 import { rendreMessage } from '@/lib/modeles/variables';
 import { lireParametre } from '@/lib/parametres';
 import { iaActive } from '@/lib/ia/client';
+import { peutAccederVivier } from '@/lib/candidats/acces';
+import { candidatJoignable, preparerEnvoiCandidat } from '@/lib/candidats/fiche';
+import { EnvoyerWhatsApp } from '../../candidats/[id]/Fiche';
 
 export const dynamic = 'force-dynamic';
 const STATUT = { envoye: 'envoyé', remis: 'remis', lu: 'lu', echec: 'échec' } as const;
@@ -27,7 +30,7 @@ export default async function Conversation({ params }: { params: Promise<{ id: s
   const id = Number((await params).id);
   const conv = Number.isInteger(id) ? await lireConversation(id, c) : null;
   if (!conv) notFound();
-  const titre = conv.clientNom ?? conv.nomProfil ?? formaterTelephone(conv.numero);
+  const titre = conv.clientNom ?? conv.candidatNom ?? conv.nomProfil ?? formaterTelephone(conv.numero);
   const maintenant = new Date();
   const ouverte = fenetreOuverte(conv.dernierEntrantLe, maintenant);
   const [modelesMeta, internes, consentement, suspension, ctx, documents] = await Promise.all([
@@ -40,6 +43,9 @@ export default async function Conversation({ params }: { params: Promise<{ id: s
     conv.dossierId ? documentsPartageables(conv.dossierId) : Promise.resolve([]),
   ]);
   const suspenduJusqua = conv.automate === 'actif' && automateSuspendu(conv, maintenant, suspension) && conv.dernierSortantLe ? formatHorodatage(new Date(conv.dernierSortantLe.getTime() + suspension * 3600_000)) : null;
+  // COM2-02 RG-11 : on répond à un candidat avec les mêmes messages (et le même journal) que sur sa fiche.
+  const candidat = conv.candidatId && (await peutAccederVivier(c, 'candidat.traiter')) ? await candidatJoignable(conv.candidatId, conv.numero) : null;
+  const envoiCandidat = candidat ? await preparerEnvoiCandidat(candidat, conv.numero, { id: c.id, nom: c.nom }) : null;
   return (
     <div className="space-y-4">
       <Rafraichir />
@@ -57,7 +63,7 @@ export default async function Conversation({ params }: { params: Promise<{ id: s
         </Alerte>
       )}
       {conv.nonTraitee && conv.dernierEntrantLe && (
-        <Alerte type="info">En attente de réponse depuis le {formatHorodatage(conv.dernierEntrantLe)}. Répondez depuis le téléphone : la conversation passera « traitée » automatiquement.</Alerte>
+        <Alerte type="info">En attente de réponse depuis le {formatHorodatage(conv.dernierEntrantLe)}. Répondez ici ou depuis le téléphone : la conversation passera « traitée » automatiquement.</Alerte>
       )}
       <ol className="space-y-2" id="fil">
         {conv.messages.map((m) => {
@@ -99,6 +105,20 @@ export default async function Conversation({ params }: { params: Promise<{ id: s
           );
         })}
       </ol>
+      {conv.candidatId && (
+        <Carte titre="Répondre au candidat">
+          {envoiCandidat ? (
+            <EnvoyerWhatsApp
+              candidatId={conv.candidatId}
+              numero={conv.numero}
+              modeles={envoiCandidat.modeles}
+              canal={{ actif: envoiCandidat.canal.actif, finFenetre: envoiCandidat.canal.finFenetre ? formatHorodatage(envoiCandidat.canal.finFenetre) : null }}
+            />
+          ) : (
+            <p className="text-sm text-ink-600">Réponse impossible d’ici : ce numéro n’est plus celui du candidat, ou la suppression de son compte est en cours.</p>
+          )}
+        </Carte>
+      )}
       {!conv.candidatId && (
         <Carte titre="Répondre" description={envoiActif() ? undefined : 'Envoi depuis le Back-Office pas encore activé : en cas d’échec, un lien ouvre WhatsApp sur votre téléphone avec le message prérempli.'}>
           <Repondre

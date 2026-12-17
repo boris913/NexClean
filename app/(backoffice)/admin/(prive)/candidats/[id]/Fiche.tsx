@@ -80,7 +80,7 @@ function BoutonsEnvoi({ candidatId, numero, nom, texte, direct, onEnvoye }: { ca
           disabled={envoi || !texte.trim()}
           className={classeWhatsApp}
           onClick={async () => {
-            if ((await lancer(() => actions.envoyerWhatsApp(candidatId, nom, texte))).ok) onEnvoye();
+            if ((await lancer(() => actions.envoyerWhatsApp(candidatId, nom, texte, numero))).ok) onEnvoye();
           }}
         >
           {envoi ? 'Envoi…' : 'Envoyer'}

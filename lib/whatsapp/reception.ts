@@ -278,20 +278,21 @@ export async function telechargerMediasEnAttente(limite = 20): Promise<number> {
 /** Non traitée : aucune réponse (téléphone ou Back-Office) depuis le dernier message entrant. */
 export const conditionNonTraitee = sql`${schema.conversation.dernierEntrantLe} is not null and (${schema.conversation.dernierSortantLe} is null or ${schema.conversation.dernierSortantLe} < ${schema.conversation.dernierEntrantLe})`;
 
-/** 2 h ouvrées sans réponse → référent ; 4 h → Direction (heures ouvrées de MVP1-05 RG-07). */
+/** 2 h ouvrées sans réponse → référent du Dossier ou du candidat ; 4 h → Direction (heures ouvrées de MVP1-05 RG-07). */
 export async function alerterConversationsNonTraitees(maintenant = new Date()): Promise<number> {
   const db = getDb();
   const horaires = await lireParametre('heures_ouvrees');
   const lignes = await db
-    .select({ id: schema.conversation.id, numero: schema.conversation.numero, nomProfil: schema.conversation.nomProfil, dernierEntrantLe: schema.conversation.dernierEntrantLe, dossierId: schema.conversation.dossierId, referentId: schema.dossier.referentId, numeroDossier: schema.dossier.numero })
+    .select({ id: schema.conversation.id, numero: schema.conversation.numero, nomProfil: schema.conversation.nomProfil, dernierEntrantLe: schema.conversation.dernierEntrantLe, dossierId: schema.conversation.dossierId, referentId: sql<string | null>`coalesce(${schema.dossier.referentId}, ${schema.candidat.referentId})`, numeroDossier: schema.dossier.numero, candidatId: schema.conversation.candidatId, candidatNom: sql<string>`trim(concat(${schema.candidat.prenom}, ' ', ${schema.candidat.nom}))` })
     .from(schema.conversation)
     .leftJoin(schema.dossier, eq(schema.dossier.id, schema.conversation.dossierId))
-    .where(and(conditionNonTraitee, isNull(schema.conversation.candidatId), gt(schema.conversation.dernierEntrantLe, new Date(maintenant.getTime() - 7 * 24 * 3600_000))));
+    .leftJoin(schema.candidat, eq(schema.candidat.id, schema.conversation.candidatId))
+    .where(and(conditionNonTraitee, gt(schema.conversation.dernierEntrantLe, new Date(maintenant.getTime() - 7 * 24 * 3600_000))));
   const direction = lignes.length ? await idsDirection() : [];
   let n = 0;
   for (const c of lignes) {
     const depuis = c.dernierEntrantLe!;
-    const qui = `${c.nomProfil ?? c.numero}${c.numeroDossier ? ` (${c.numeroDossier})` : ''}`;
+    const qui = c.candidatId ? `${c.candidatNom || c.numero} (candidat)` : `${c.nomProfil ?? c.numero}${c.numeroDossier ? ` (${c.numeroDossier})` : ''}`;
     const commun = { type: 'whatsapp_non_traite', dossierId: c.dossierId, lien: `/admin/messagerie/${c.id}`, email: true };
     if (c.referentId && ajouterHeuresOuvrees(depuis, 2, horaires) <= maintenant) {
       await notifier({ ...commun, destinataires: [c.referentId], titre: `WhatsApp sans réponse : ${qui}`, texte: `Message reçu sans réponse depuis plus de 2 h ouvrées.`, cle: `wa:${c.id}:${depuis.toISOString()}:2h` });

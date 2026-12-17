@@ -9,23 +9,20 @@ import { DISPONIBILITES, HORAIRES, STATUTS_CANDIDAT, STATUT_CANDIDAT_CODES, type
 import {
   ELEMENTS_VERIFICATION,
   MIN_ELEMENTS_VERIFICATION,
-  contexteCandidat,
   estReferentOuDirection,
   lireFicheCandidat,
-  listerModelesCandidat,
+  preparerEnvoiCandidat,
   referentsPourCandidat,
-  utiliseLienReinitialisation,
   type ElementVerification,
 } from '@/lib/candidats/fiche';
 import { peut } from '@/lib/authz/permissions';
 import { formatHorodatage } from '@/lib/audit-lecture';
 import { formaterFCFA } from '@/lib/dossiers/formulaire-personnel';
-import { rendreMessage } from '@/lib/modeles/variables';
 import { formaterTelephone, pourWhatsApp } from '@/lib/telephone';
 import { Alerte, Carte, Pastille, TitrePage } from '@/components/backoffice/ui';
 import * as A from './Fiche';
 import { ProposerPourDossier } from './Propositions';
-import { etatEnvoi, statutsMessages } from '@/lib/whatsapp/envoi';
+import { statutsMessages } from '@/lib/whatsapp/envoi';
 import { dossiersPourProposition, propositionsDuCandidat } from '@/lib/propositions/service';
 
 export const metadata = { title: 'Candidat' };
@@ -113,16 +110,9 @@ export default async function PageCandidat({ params }: { params: Promise<{ id: s
   const reaffectation = peut(c.roles, 'candidat.reaffecter');
   const referents = reaffectation ? await referentsPourCandidat(k.villeId) : [];
   const numeroWhatsApp = k.whatsapp ?? k.telephone;
-  const modeles =
-    traiter && numeroWhatsApp && !suppressionEnCours
-      ? await (async () => {
-          const ctx = await contexteCandidat(k, { id: c.id, nom: c.nom });
-          return (await listerModelesCandidat()).filter((m) => !utiliseLienReinitialisation(m.texte)).map((m) => ({ nom: m.nom, texte: rendreMessage(m.texte, ctx), approuve: m.approuve }));
-        })()
-      : [];
   // COM2-02 RG-11 : envoi direct possible ou non, et remise (Meta) des messages déjà envoyés.
-  const etat = numeroWhatsApp ? await etatEnvoi(numeroWhatsApp) : { actif: false, finFenetre: null };
-  const canal: A.CanalWhatsApp = { actif: etat.actif, finFenetre: etat.finFenetre ? formatHorodatage(etat.finFenetre) : null };
+  const envoi = numeroWhatsApp && traiter && !suppressionEnCours ? await preparerEnvoiCandidat(k, numeroWhatsApp, { id: c.id, nom: c.nom }) : null;
+  const canal: A.CanalWhatsApp = { actif: envoi?.canal.actif ?? false, finFenetre: envoi?.canal.finFenetre ? formatHorodatage(envoi.canal.finFenetre) : null };
   const waIdDe = (details: unknown) => (details as { waId?: string } | null)?.waId;
   const remises = await statutsMessages(fiche.historique.flatMap((h) => waIdDe(h.details) ?? []));
 
@@ -198,7 +188,7 @@ export default async function PageCandidat({ params }: { params: Promise<{ id: s
               ['Dernière connexion', k.derniereConnexionLe ? formatHorodatage(k.derniereConnexionLe) : 'jamais'],
             ]}
           />
-          {numeroWhatsApp && traiter && !suppressionEnCours && <A.EnvoyerWhatsApp candidatId={k.id} numero={numeroWhatsApp} modeles={modeles} canal={canal} />}
+          {numeroWhatsApp && envoi && <A.EnvoyerWhatsApp candidatId={k.id} numero={numeroWhatsApp} modeles={envoi.modeles} canal={canal} />}
           {procedures && !suppressionEnCours && <A.ChangerNumero candidatId={k.id} infos={infos} />}
         </Carte>
 

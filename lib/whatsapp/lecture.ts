@@ -1,7 +1,7 @@
 // Messagerie WhatsApp du Back-Office (specs/COM2-01 RG-07, RG-08, RG-10) : lectures avec contrôle d'accès.
 // Accès : `messagerie.voir_tout` (Direction) voit tout ; un référent voit les conversations de ses
-// Dossiers ; le Responsable finances n'a pas accès.
-import { and, asc, desc, eq, sql, type SQL } from 'drizzle-orm';
+// Dossiers et, s'il a le service Recrutement, celles de ses candidats ; le Responsable finances n'a pas accès.
+import { and, asc, desc, eq, or, sql, type SQL } from 'drizzle-orm';
 import { getDb, schema } from '@/lib/db';
 import { journaliser } from '@/lib/audit';
 import { peut } from '@/lib/authz/permissions';
@@ -15,7 +15,9 @@ export const peutOuvrirMessagerie = (a: Demandeur) => peut(a.roles, 'messagerie.
 function visibilite(a: Demandeur): SQL | undefined {
   if (peut(a.roles, 'messagerie.voir_tout')) return undefined;
   if (!a.roles.includes('referent')) return sql`false`;
-  return eq(schema.dossier.referentId, a.id);
+  // Même condition que le vivier (lib/candidats/acces.ts), limitée aux candidats qu'il suit.
+  const recrutement = sql`exists (select 1 from ${schema.collaborateurService} where ${schema.collaborateurService.userId} = ${a.id} and ${schema.collaborateurService.typeDossier} = 'REC')`;
+  return or(eq(schema.dossier.referentId, a.id), and(eq(schema.candidat.referentId, a.id), recrutement));
 }
 
 const colonnes = {
@@ -23,6 +25,7 @@ const colonnes = {
   numero: schema.conversation.numero,
   nomProfil: schema.conversation.nomProfil,
   clientNom: schema.client.nom,
+  candidatNom: sql<string | null>`nullif(trim(concat(${schema.candidat.prenom}, ' ', ${schema.candidat.nom})), '')`,
   candidatId: schema.conversation.candidatId,
   dossierId: schema.conversation.dossierId,
   dossierNumero: schema.dossier.numero,
@@ -42,6 +45,7 @@ export async function listerConversations(a: Demandeur, filtre: 'toutes' | 'non_
   return getDb()
     .select(colonnes)
     .from(schema.conversation)
+    .leftJoin(schema.candidat, eq(schema.candidat.id, schema.conversation.candidatId))
     .leftJoin(schema.dossier, eq(schema.dossier.id, schema.conversation.dossierId))
     .leftJoin(schema.client, eq(schema.client.id, schema.conversation.clientId))
     .where(and(visibilite(a), filtre === 'non_traitees' ? conditionNonTraitee : undefined))
@@ -55,8 +59,9 @@ export async function compterNonTraitees(a: Demandeur): Promise<number> {
   const [r] = await getDb()
     .select({ n: sql<number>`count(*)::int` })
     .from(schema.conversation)
+    .leftJoin(schema.candidat, eq(schema.candidat.id, schema.conversation.candidatId))
     .leftJoin(schema.dossier, eq(schema.dossier.id, schema.conversation.dossierId))
-    .where(and(visibilite(a), conditionNonTraitee, sql`${schema.conversation.candidatId} is null`));
+    .where(and(visibilite(a), conditionNonTraitee));
   return r?.n ?? 0;
 }
 
@@ -64,6 +69,7 @@ export async function lireConversation(id: number, a: Demandeur) {
   const [c] = await getDb()
     .select(colonnes)
     .from(schema.conversation)
+    .leftJoin(schema.candidat, eq(schema.candidat.id, schema.conversation.candidatId))
     .leftJoin(schema.dossier, eq(schema.dossier.id, schema.conversation.dossierId))
     .leftJoin(schema.client, eq(schema.client.id, schema.conversation.clientId))
     .where(and(eq(schema.conversation.id, id), visibilite(a)));
