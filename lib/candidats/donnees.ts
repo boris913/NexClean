@@ -185,6 +185,7 @@ export const TYPES_MESSAGE_WHATSAPP: Record<string, string> = {
   interactive: 'Réponse à un bouton',
   template: 'Message type',
   sticker: 'Autocollant',
+  media_placeholder: 'Pièce jointe',
 };
 const MODES_ACCORD_CANDIDAT = { espace: 'Dans votre espace candidat', whatsapp: 'Par WhatsApp, enregistré par votre conseiller' } as const;
 
