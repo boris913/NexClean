@@ -213,3 +213,31 @@ export function AssistantVirtuel({ conversationId, etat, dossierCoupe, aDossier 
     </div>
   );
 }
+
+/** COM2-01 RG-11 : marquer (ou ne plus marquer) le contact comme personnel. */
+export function ContactPersonnel({ conversationId, personnel, dossierNumero }: { conversationId: number; personnel: boolean; dossierNumero: string | null }) {
+  const [r, setR] = useState<ResultatAction | null>(null);
+  const [envoi, setEnvoi] = useState(false);
+  const agir = async () => {
+    const question = personnel
+      ? 'Traiter de nouveau ce numéro comme un client ? Ses prochains messages seront enregistrés et pourront recevoir des réponses automatiques.'
+      : `Marquer ce contact comme personnel ? Tous ses messages et médias seront définitivement effacés du Back-Office${dossierNumero ? `, ainsi que le dossier ${dossierNumero}` : ''}. Ses prochains messages ne seront ni enregistrés, ni envoyés à l’assistant, ni répondus automatiquement.`;
+    if (!window.confirm(question)) return;
+    setEnvoi(true);
+    setR(await actions.contactPersonnel(conversationId, !personnel));
+    setEnvoi(false);
+  };
+  return (
+    <div className="space-y-2">
+      <Retour r={r} />
+      <p className="text-sm text-ink-700">
+        {personnel
+          ? 'Contact personnel : ses messages ne sont ni enregistrés, ni envoyés à l’assistant, ni répondus automatiquement.'
+          : 'Proche, collègue ou échange privé sur le téléphone commercial ? Marquez-le : ses messages sont effacés et ne seront plus enregistrés.'}
+      </p>
+      <button type="button" disabled={envoi} onClick={agir} className={classeBouton(personnel ? 'secondaire' : 'danger')}>
+        {personnel ? 'Traiter de nouveau comme un client' : 'Marquer comme contact personnel'}
+      </button>
+    </div>
+  );
+}

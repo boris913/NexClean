@@ -9,7 +9,8 @@ import { formatHorodatage } from '@/lib/audit-lecture';
 import { Alerte, Carte, EtatVide, TitrePage } from '@/components/backoffice/ui';
 import Rafraichir from '../Rafraichir';
 import Rattacher from './Rattacher';
-import Repondre, { Accord, AssistantVirtuel, Automate } from './Repondre';
+import Repondre, { Accord, AssistantVirtuel, Automate, ContactPersonnel } from './Repondre';
+import { peut } from '@/lib/authz/permissions';
 import { documentsPartageables, envoiActif, etatConsentement, modelesMetaApprouves } from '@/lib/whatsapp/envoi';
 import { automateSuspendu, fenetreOuverte, FENETRE_SERVICE_MS } from '@/lib/whatsapp/automate';
 import { listerModeles, contexteDossier } from '@/lib/modeles/service';
@@ -62,6 +63,7 @@ export default async function Conversation({ params }: { params: Promise<{ id: s
           <Link className="font-medium underline" href={`/admin/candidats/${conv.candidatId}`}>Voir la fiche candidat</Link>
         </Alerte>
       )}
+      {conv.personnel && <Alerte type="info">Contact personnel : ses messages ne sont plus enregistrés dans le Back-Office.</Alerte>}
       {conv.nonTraitee && conv.dernierEntrantLe && (
         <Alerte type="info">En attente de réponse depuis le {formatHorodatage(conv.dernierEntrantLe)}. Répondez ici ou depuis le téléphone : la conversation passera « traitée » automatiquement.</Alerte>
       )}
@@ -119,7 +121,7 @@ export default async function Conversation({ params }: { params: Promise<{ id: s
           )}
         </Carte>
       )}
-      {!conv.candidatId && (
+      {!conv.candidatId && !conv.personnel && (
         <Carte titre="Répondre" description={envoiActif() ? undefined : 'Envoi depuis le Back-Office pas encore activé : en cas d’échec, un lien ouvre WhatsApp sur votre téléphone avec le message prérempli.'}>
           <Repondre
             conversationId={conv.id}
@@ -132,7 +134,7 @@ export default async function Conversation({ params }: { params: Promise<{ id: s
           />
         </Carte>
       )}
-      {!conv.candidatId && (
+      {!conv.candidatId && !conv.personnel && (
         <div className="grid gap-4 md:grid-cols-2 md:items-start">
           <Carte titre="Réponses automatiques">
             <Automate conversationId={conv.id} mode={conv.automate} suspenduJusqua={suspenduJusqua} />
@@ -147,9 +149,14 @@ export default async function Conversation({ params }: { params: Promise<{ id: s
           </Carte>
         </div>
       )}
-      {!conv.candidatId && (
+      {!conv.candidatId && !conv.personnel && (
         <Carte titre="Rattacher à un autre dossier" description="Si ce client écrit pour un dossier existant (autre numéro, dossier déjà ouvert…).">
           <Rattacher conversationId={conv.id} />
+        </Carte>
+      )}
+      {!conv.candidatId && peut(c.roles, 'messagerie.contact_personnel') && (
+        <Carte titre="Contact personnel">
+          <ContactPersonnel conversationId={conv.id} personnel={conv.personnel} dossierNumero={conv.dossierNumero} />
         </Carte>
       )}
     </div>

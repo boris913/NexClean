@@ -123,3 +123,68 @@ export function lireWebhook(corps: Json): EvenementWhatsApp[] {
   }
   return out;
 }
+
+// ─── Contacts personnels (COM2-01 RG-11) ──────────────────────
+
+/** Formes d'un même numéro chez WhatsApp (chiffres seuls) : E.164 et ancienne forme camerounaise à 8 chiffres. */
+export function variantesNumero(numero: string): string[] {
+  const chiffres = numero.replace(/\D/g, '');
+  const ancien = chiffres.match(/^2376([5-9]\d{7})$/);
+  const recent = chiffres.match(/^237([5-9]\d{7})$/);
+  return [chiffres, ...(ancien ? [`237${ancien[1]}`] : []), ...(recent ? [`2376${recent[1]}`] : [])];
+}
+
+const LISTES_CORRESPONDANTS: [string, (x: Json) => unknown][] = [
+  ['messages', (m) => m?.from],
+  ['contacts', (c) => c?.wa_id],
+  ['statuses', (s) => s?.recipient_id],
+  ['message_echoes', (m) => m?.to],
+  ['state_sync', (x) => x?.contact?.phone_number],
+];
+const chiffresDe = (n: unknown) => String(n ?? '').replace(/\D/g, '');
+
+/** Numéros des correspondants cités dans un webhook (chiffres seuls), quel que soit le champ. */
+export function numerosDuWebhook(corps: Json): Set<string> {
+  const out = new Set<string>();
+  for (const entree of corps?.entry ?? []) {
+    for (const ch of entree?.changes ?? []) {
+      const v = ch?.value ?? {};
+      for (const [cle, numero] of LISTES_CORRESPONDANTS) if (Array.isArray(v[cle])) v[cle].forEach((x: Json) => out.add(chiffresDe(numero(x))));
+      if (Array.isArray(v.history)) v.history.forEach((h: Json) => (h?.threads ?? []).forEach((t: Json) => out.add(chiffresDe(t?.id))));
+    }
+  }
+  out.delete('');
+  return out;
+}
+
+/**
+ * Corps du webhook sans ce qui concerne les numéros donnés (chiffres seuls) : messages, échos,
+ * statuts, profils, contacts synchronisés et fils d'historique. `null` s'il ne reste rien d'utile.
+ */
+export function sansNumeros(corps: Json, numeros: ReadonlySet<string>): Json | null {
+  const vise = (n: unknown) => numeros.has(chiffresDe(n));
+  let reste = false;
+  const entry = (corps?.entry ?? []).map((entree: Json) => ({
+    ...entree,
+    changes: (entree?.changes ?? []).map((ch: Json) => {
+      const v = { ...(ch?.value ?? {}) };
+      let listes = false;
+      let contenu = false;
+      for (const [cle, numero] of LISTES_CORRESPONDANTS) {
+        if (!Array.isArray(v[cle])) continue;
+        listes = true;
+        v[cle] = v[cle].filter((x: Json) => !vise(numero(x)));
+        if (cle !== 'contacts' && v[cle].length) contenu = true;
+      }
+      if (Array.isArray(v.history)) {
+        listes = true;
+        v.history = v.history.map((h: Json) => ({ ...h, threads: (h?.threads ?? []).filter((t: Json) => !vise(t?.id)) }));
+        if (v.history.some((h: Json) => h.threads.length)) contenu = true;
+      }
+      // Un changement sans correspondant (mise à jour du compte, des modèles…) est conservé tel quel.
+      if (contenu || !listes) reste = true;
+      return { ...ch, value: v };
+    }),
+  }));
+  return reste ? { ...corps, entry } : null;
+}

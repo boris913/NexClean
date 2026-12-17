@@ -106,3 +106,19 @@ export async function interrupteurAgent(conversationId: number, cible: 'conversa
     return actif ? 'Assistant virtuel réactivé.' : 'Assistant virtuel coupé.';
   });
 }
+
+/** COM2-01 RG-11 : contact personnel du téléphone (Direction) ; le marquage efface ce qui a été conservé. */
+export async function contactPersonnel(conversationId: number, personnel: boolean) {
+  return executer(async () => {
+    const a = await acteurMessagerie();
+    const p = await import('@/lib/whatsapp/personnel');
+    revalidatePath('/admin/messagerie');
+    revalidatePath(`/admin/messagerie/${conversationId}`);
+    if (!personnel) {
+      await p.retirerPersonnel(conversationId, a);
+      return 'Ses prochains messages seront de nouveau traités comme ceux d’un client.';
+    }
+    const r = await p.marquerPersonnel(conversationId, a);
+    return `Contact personnel : ${r.messages} message${r.messages > 1 ? 's' : ''} effacé${r.messages > 1 ? 's' : ''}${r.dossier ? `, dossier ${r.dossier} supprimé` : ''}. Ses prochains messages ne seront plus enregistrés.`;
+  });
+}

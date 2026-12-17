@@ -1,0 +1,1 @@
+ALTER TABLE "conversation" ADD COLUMN "personnel" boolean DEFAULT false NOT NULL;
