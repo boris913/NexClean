@@ -10,6 +10,8 @@ import type { StatutProposition } from '@/lib/propositions/domaine';
 import { formaterMontant } from '@/lib/devis/domaine';
 import * as svc from '@/lib/propositions/service';
 import type { ResultatAction } from '@/components/backoffice/ui';
+import type { CanalWhatsApp } from '@/components/backoffice/EnvoiWhatsApp';
+import { formatHorodatage } from '@/lib/audit-lecture';
 
 async function acteur() {
   const c = await exigerCollaborateur({ permission: 'dossier.traiter' });
@@ -153,11 +155,24 @@ export async function revoquerLien(dossierId: number, accesId: number) {
 }
 
 /** Message WhatsApp prérempli ; pour un modèle client, le lien d'accès temporaire est créé maintenant. */
-export async function preparerMessage(dossierId: number, propositionId: number, modele: string): Promise<Donnees<{ texte: string; numero: string | null }>> {
+export async function preparerMessage(dossierId: number, propositionId: number, modele: string): Promise<Donnees<{ texte: string; numero: string | null; canal: CanalWhatsApp; approuve: boolean }>> {
   return avecDonnees(async () => {
     const m = await svc.preparerMessageProposition(propositionId, modele, await acteur());
     if (m.lien) rafraichir(dossierId);
-    return { texte: m.texte, numero: m.numero };
+    // COM2-02 RG-11 : envoi direct possible ? (un lien d'accès ne part qu'en texte libre, dans les 24 h)
+    const { etatEnvoi, nomsModelesApprouves } = await import('@/lib/whatsapp/envoi');
+    const etat = m.numero ? await etatEnvoi(m.numero) : null;
+    const canal = { actif: etat?.actif ?? false, finFenetre: etat?.finFenetre ? formatHorodatage(etat.finFenetre) : null };
+    return { texte: m.texte, numero: m.numero, canal, approuve: !m.lien && (await nomsModelesApprouves()).has(modele) };
+  });
+}
+
+export async function envoyerWhatsApp(dossierId: number, propositionId: number, modele: string, texte: string) {
+  return executer(async () => {
+    await svc.envoyerWhatsAppProposition(propositionId, modele, texte, await acteur());
+    rafraichir(dossierId);
+    revalidatePath('/admin/messagerie/[id]', 'page');
+    return 'Message envoyé. Sa remise s’affiche dans la messagerie.';
   });
 }
 

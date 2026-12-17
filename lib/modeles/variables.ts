@@ -34,6 +34,10 @@ export const VARIABLES = {
   'solde.facture': 'Numéro de la facture de solde impayée',
   'solde.emise_le': 'Date d’émission de la facture de solde',
   'solde.reste': 'Reste à payer sur le solde',
+  // Modèle « Rappel de rendez-vous » (COM1-02 RG-02) : envoyé automatiquement, jamais dans la liste du dossier.
+  'rendezvous.type': 'Type du rendez-vous (visite sur site, appel…)',
+  'rendezvous.date': 'Date et heure du rendez-vous',
+  'rendezvous.lieu': 'Lieu du rendez-vous',
 } as const;
 
 export type Variable = keyof typeof VARIABLES;
@@ -65,6 +69,9 @@ export const estModeleDevis = (texte: string) => variablesDe(texte).some((v) => 
 
 /** Modèle de relance d'un solde impayé (MVP2-05) : il utilise au moins une variable `solde.*`. */
 export const estModeleSolde = (texte: string) => variablesDe(texte).some((v) => v.startsWith('solde.'));
+
+/** Modèle de rappel de rendez-vous (COM1-02 RG-02) : il utilise au moins une variable `rendezvous.*`. */
+export const estModeleRendezVous = (texte: string) => variablesDe(texte).some((v) => v.startsWith('rendezvous.'));
 
 /** Remplace les variables `{{x}}` par leur valeur ; une valeur absente donne une chaîne vide. */
 export const remplacerVariables = (texte: string, valeurs: Readonly<Record<string, string | null | undefined>>) => texte.replace(RE, (_, v: string) => (Object.hasOwn(valeurs, v) ? (valeurs[v] ?? '') : ''));

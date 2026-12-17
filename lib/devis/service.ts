@@ -16,7 +16,7 @@
 //  - Avenant (RG-09) : lignes = écart de personnes par ligne de poste (voir ./lignes.ts), TVA,
 //    délai, garantie et conditions du devis initial ; pas d'acompte (taux 0) : le montant final est
 //    calculé à la clôture sur le devis + avenants acceptés. Une seule modification en cours à la fois.
-import { and, asc, desc, eq, gt, lt, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, lt, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb, schema } from '@/lib/db';
 import { journaliser } from '@/lib/audit';
@@ -538,6 +538,8 @@ export interface MessageEnvoi {
   texte: string;
   /** Numéro WhatsApp du client (E.164). */
   numero: string;
+  /** COM2-02 RG-05 : message déjà parti par l'API à l'envoi du devis, et sa remise (statuts Meta). */
+  envoiApi?: { le: Date; statut: 'envoye' | 'remis' | 'lu' | 'echec' | null; erreur: string | null } | null;
 }
 
 /** Message WhatsApp « Envoi du devis » d'un devis envoyé (bouton « Ouvrir WhatsApp »). */
@@ -545,6 +547,18 @@ export async function messageEnvoiDevis(devisId: number, a: ActeurDevis): Promis
   const { dv } = await verifierDroits(devisId, a);
   const [c] = await getDb().select({ whatsapp: schema.client.whatsapp }).from(schema.client).where(eq(schema.client.id, dv.clientId));
   return { modele: NOM_MODELE_ENVOI_DEVIS, texte: rendreMessage(await texteModeleEnvoi(), await contexteEnvoi(dv, a)), numero: c!.whatsapp };
+}
+
+/** Dernier message parti par l'API à ce numéro depuis l'envoi du devis et citant son numéro. */
+async function envoiApiDevis(numero: string, numeroDevis: string, envoyeLe: Date): Promise<MessageEnvoi['envoiApi']> {
+  const [m] = await getDb()
+    .select({ le: schema.messageWhatsapp.horodatage, statut: schema.messageWhatsapp.statut, erreur: schema.messageWhatsapp.erreur })
+    .from(schema.messageWhatsapp)
+    .innerJoin(schema.conversation, eq(schema.conversation.id, schema.messageWhatsapp.conversationId))
+    .where(and(eq(schema.conversation.numero, numero), eq(schema.messageWhatsapp.sens, 'sortant'), gte(schema.messageWhatsapp.horodatage, envoyeLe), sql`position(${numeroDevis} in coalesce(${schema.messageWhatsapp.texte}, '')) > 0`))
+    .orderBy(desc(schema.messageWhatsapp.horodatage))
+    .limit(1);
+  return m ?? null;
 }
 
 function emailDevis(p: { contact: string; libelle: string; montant: string; acompte: string; validite: string; lienSuivi: string; referent: string }) {
@@ -859,7 +873,11 @@ export async function lireDevisDossier(dossierId: number, a: ActeurDevis): Promi
   const contrat = accepte ? await contratActuel(db, accepte) : [];
   const traiter = peutTraiter(a, dos.referentId);
   const messages: Record<number, MessageEnvoi> = {};
-  if (traiter) for (const d of tous.filter((x) => x.statut === 'envoye')) messages[d.id] = await messageEnvoiDevis(d.id, a);
+  if (traiter)
+    for (const d of tous.filter((x) => x.statut === 'envoye')) {
+      const m = await messageEnvoiDevis(d.id, a);
+      messages[d.id] = { ...m, envoiApi: d.envoyeLe ? await envoiApiDevis(m.numero, d.numero, d.envoyeLe) : null };
+    }
   return {
     devis: tous,
     courant,

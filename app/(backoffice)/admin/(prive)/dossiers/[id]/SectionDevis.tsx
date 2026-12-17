@@ -168,6 +168,15 @@ function DetailDevis({ dossierId, d }: { dossierId: number; d: Devis }) {
 }
 
 /** Carte d'un devis ou d'un avenant avec ses actions selon son statut. */
+const REMISE = { envoye: 'envoyé', remis: 'remis au client', lu: 'lu par le client', echec: 'non remis' } as const;
+
+/** COM2-02 RG-05 : message « Envoi du devis » déjà parti par l'API (et sa remise). */
+function etatEnvoiApi(e: MessageEnvoi['envoiApi']): { libelle: string; echec: boolean } | null {
+  if (!e) return null;
+  if (e.statut === 'echec') return { libelle: `Le message WhatsApp envoyé automatiquement le ${formatHorodatage(e.le)} n’a pas été remis${e.erreur ? ` (${e.erreur})` : ''}. Envoyez-le depuis votre WhatsApp.`, echec: true };
+  return { libelle: `Message WhatsApp envoyé automatiquement au client le ${formatHorodatage(e.le)} : ${REMISE[e.statut ?? 'envoye']}.`, echec: false };
+}
+
 function CarteDevis({ dossierId, d, vue, traiter, direction, statutDossier, derniere, message }: { dossierId: number; d: Devis; vue: VueDevisDossier; traiter: boolean; direction: boolean; statutDossier: Statut; derniere: boolean; message?: MessageEnvoi }) {
   const avenant = d.type === 'avenant';
   const actif = traiter && derniere && d.statut !== 'accepte' && d.statut !== 'remplace';
@@ -204,7 +213,7 @@ function CarteDevis({ dossierId, d, vue, traiter, direction, statutDossier, dern
               creditClient={vue.creditClient}
             />
           )}
-          {d.statut === 'envoye' && message && <D.OuvrirWhatsApp dossierId={dossierId} devisId={d.id} numero={message.numero} texte={message.texte} />}
+          {d.statut === 'envoye' && message && <D.OuvrirWhatsApp dossierId={dossierId} devisId={d.id} numero={message.numero} texte={message.texte} dejaEnvoye={etatEnvoiApi(message.envoiApi)} />}
           {d.statut === 'envoye' && <D.ReponseClient dossierId={dossierId} devisId={d.id} />}
           <D.BoutonsDevis
             dossierId={dossierId}

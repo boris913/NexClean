@@ -2,6 +2,7 @@
 // Actions de la fiche candidat. Chaque formulaire appelle une action serveur qui revérifie les droits.
 import { useState, type ReactNode } from 'react';
 import { Alerte, Carte, classeBouton, classeChamp, classeLibelle, type ResultatAction } from '@/components/backoffice/ui';
+import { BoutonsEnvoiWhatsApp, FormulaireWhatsApp, type CanalWhatsApp, type ModeleEnvoi } from '@/components/backoffice/EnvoiWhatsApp';
 import * as actions from './actions';
 
 function useAction() {
@@ -18,8 +19,6 @@ function useAction() {
   return { lancer, envoi, retour, setR };
 }
 
-const lienWhatsApp = (numero: string, texte: string) => `https://wa.me/${numero.replace(/^\+/, '')}?text=${encodeURIComponent(texte)}`;
-const classeWhatsApp = `${classeBouton('principal', true)} !bg-whatsapp !text-ink-900 hover:!bg-whatsapp-hover text-center`;
 
 export function ChangerStatut({ candidatId, statut, options }: { candidatId: number; statut: string; options: { code: string; libelle: string }[] }) {
   const { lancer, envoi, retour } = useAction();
@@ -60,94 +59,19 @@ export function ChangerStatut({ candidatId, statut, options }: { candidatId: num
 
 // ─── Envoyer sur WhatsApp (COM2-02 RG-11) ─────────────────────
 
-export interface CanalWhatsApp {
-  /** Envoi par l'API configuré (jeton et numéro). */
-  actif: boolean;
-  /** Fin de la fenêtre de 24 h ouverte par le dernier message du candidat, sinon null. */
-  finFenetre: string | null;
-}
-const MESSAGE_LIBRE = 'Message libre';
+export type { CanalWhatsApp };
 
-/** Envoi direct quand WhatsApp le permet ; « Ouvrir WhatsApp » (wa.me) reste toujours possible. */
-function BoutonsEnvoi({ candidatId, numero, nom, texte, direct, onEnvoye }: { candidatId: number; numero: string; nom: string; texte: string; direct: boolean; onEnvoye: () => void }) {
-  const { lancer, envoi, retour } = useAction();
+export function EnvoyerWhatsApp({ candidatId, numero, modeles, canal }: { candidatId: number; numero: string; modeles: ModeleEnvoi[]; canal: CanalWhatsApp }) {
   return (
-    <div className="space-y-2">
-      {retour}
-      {direct && (
-        <button
-          type="button"
-          disabled={envoi || !texte.trim()}
-          className={classeWhatsApp}
-          onClick={async () => {
-            if ((await lancer(() => actions.envoyerWhatsApp(candidatId, nom, texte, numero))).ok) onEnvoye();
-          }}
-        >
-          {envoi ? 'Envoi…' : 'Envoyer'}
-        </button>
-      )}
-      <a href={lienWhatsApp(numero, texte)} target="_blank" rel="noopener noreferrer" onClick={() => void lancer(() => actions.noterWhatsApp(candidatId, nom, texte))} className={direct ? `${classeBouton('secondaire', true)} text-center` : classeWhatsApp}>
-        Ouvrir WhatsApp
-      </a>
-    </div>
-  );
-}
-
-export function EnvoyerWhatsApp({ candidatId, numero, modeles, canal }: { candidatId: number; numero: string; modeles: { nom: string; texte: string; approuve: boolean }[]; canal: CanalWhatsApp }) {
-  const [nom, setNom] = useState('');
-  const [texte, setTexte] = useState('');
-  const [envoye, setEnvoye] = useState(false);
-  const approuve = !!modeles.find((m) => m.nom === nom)?.approuve;
-  const direct = canal.actif && (!!canal.finFenetre || approuve);
-  // Hors fenêtre, Meta n'envoie que le texte approuvé : il n'est pas modifiable.
-  const fige = direct && !canal.finFenetre;
-  return (
-    <div className="mt-3 space-y-2">
-      {envoye && <Alerte type="succes">Message envoyé au candidat. Sa remise s’affiche dans l’historique.</Alerte>}
-      <label htmlFor="modele-candidat" className={classeLibelle}>Envoyer sur WhatsApp</label>
-      <select
-        id="modele-candidat"
-        value={nom}
-        onChange={(e) => {
-          setNom(e.target.value);
-          setTexte(modeles.find((m) => m.nom === e.target.value)?.texte ?? '');
-          setEnvoye(false);
-        }}
-        className={classeChamp}
-      >
-        <option value="">Choisir un message…</option>
-        {modeles.map((m) => <option key={m.nom} value={m.nom}>{m.nom}</option>)}
-        <option value={MESSAGE_LIBRE}>{MESSAGE_LIBRE}</option>
-      </select>
-      {nom && (
-        <>
-          <textarea aria-label="Message" rows={7} maxLength={4000} readOnly={fige} value={texte} onChange={(e) => setTexte(e.target.value)} className={`${classeChamp} ${fige ? 'bg-ink-50' : ''}`} />
-          <p className="text-xs text-ink-500">
-            {!canal.actif
-              ? 'L’envoi depuis le Back-Office n’est pas activé : le message part de votre WhatsApp.'
-              : canal.finFenetre
-                ? `Le candidat a écrit récemment : texte libre possible jusqu’au ${canal.finFenetre}.`
-                : approuve
-                  ? 'Modèle approuvé par Meta, envoyé tel quel. Pour le personnaliser, il faut que le candidat vous ait écrit depuis moins de 24 h.'
-                  : 'Envoi direct impossible : le candidat n’a pas écrit depuis 24 h et ce message n’est pas un modèle approuvé par Meta. Envoyez-le depuis votre WhatsApp.'}
-          </p>
-          <BoutonsEnvoi
-            key={nom}
-            candidatId={candidatId}
-            numero={numero}
-            nom={nom}
-            texte={texte}
-            direct={direct}
-            onEnvoye={() => {
-              // Formulaire refermé : pas de double envoi.
-              setNom('');
-              setTexte('');
-              setEnvoye(true);
-            }}
-          />
-        </>
-      )}
-    </div>
+    <FormulaireWhatsApp
+      id="modele-candidat"
+      numero={numero}
+      modeles={modeles}
+      canal={canal}
+      destinataire="candidat"
+      envoyer={(nom, texte) => actions.envoyerWhatsApp(candidatId, nom, texte, numero)}
+      noter={(nom, texte) => actions.noterWhatsApp(candidatId, nom, texte)}
+    />
   );
 }
 
@@ -203,7 +127,14 @@ export function ReinitialisationAssistee({ candidatId, numero, infos, demandeLe,
             {numero && !envoye && (
               <>
                 <textarea aria-label="Message WhatsApp" rows={6} value={genere.message} onChange={(e) => setGenere({ ...genere, message: e.target.value })} className={classeChamp} />
-                <BoutonsEnvoi candidatId={candidatId} numero={numero} nom="Lien de réinitialisation" texte={genere.message} direct={canal.actif && !!canal.finFenetre} onEnvoye={() => setEnvoye(true)} />
+                <BoutonsEnvoiWhatsApp
+                  numero={numero}
+                  texte={genere.message}
+                  direct={canal.actif && !!canal.finFenetre}
+                  envoyer={() => actions.envoyerWhatsApp(candidatId, 'Lien de réinitialisation', genere.message, numero)}
+                  noter={() => actions.noterWhatsApp(candidatId, 'Lien de réinitialisation', genere.message)}
+                  onEnvoye={() => setEnvoye(true)}
+                />
               </>
             )}
           </div>

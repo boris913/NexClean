@@ -10,7 +10,7 @@ import { ErreurMetier, type Auteur } from '@/lib/collaborateurs/service';
 import { formaterTelephone } from '@/lib/telephone';
 import { formaterMontant } from '@/lib/devis/domaine';
 import { encaissementsNets } from '@/lib/encaissements/domaine';
-import { estModeleCandidat, estModeleDevis, estModeleProposition, estModeleSolde, variableInconnue, VARIABLES, type ContexteMessage } from './variables';
+import { estModeleCandidat, estModeleDevis, estModeleProposition, estModeleRendezVous, estModeleSolde, variableInconnue, VARIABLES, type ContexteMessage } from './variables';
 
 export const schemaModele = z.object({
   nom: z.string().trim().min(2, 'Nom trop court').max(80),
@@ -41,7 +41,7 @@ export async function listerModeles(options: { type?: DossierType; actifsSeuleme
   return tous.filter(
     (m) =>
       (!options.actifsSeulement || m.actif) &&
-      (!options.type || ((m.types.length === 0 || m.types.includes(options.type)) && !estModeleCandidat(m.texte) && !estModeleProposition(m.texte) && !estModeleDevis(m.texte) && (!estModeleSolde(m.texte) || !!options.soldeImpaye))),
+      (!options.type || ((m.types.length === 0 || m.types.includes(options.type)) && !estModeleCandidat(m.texte) && !estModeleProposition(m.texte) && !estModeleDevis(m.texte) && !estModeleRendezVous(m.texte) && (!estModeleSolde(m.texte) || !!options.soldeImpaye))),
   );
 }
 

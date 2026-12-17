@@ -859,6 +859,43 @@ export async function noterWhatsAppProposition(propositionId: number, nomModele:
   });
 }
 
+/**
+ * COM2-02 RG-11 : envoi direct d'un message de proposition (au candidat ou au client) par l'API
+ * WhatsApp. Un message avec lien d'accès ne part que dans la fenêtre de 24 h : le modèle Meta ne
+ * peut pas porter un lien généré à la préparation. Lève ErreurEnvoi avec le repli wa.me.
+ */
+export async function envoyerWhatsAppProposition(propositionId: number, nomModele: string, texte: string, a: ActeurProposition & { nom: string }, maintenant = new Date()): Promise<void> {
+  const t = texteCourt(texte, 4000);
+  if (!t) throw new ErreurMetier('Message vide.');
+  const modele = (await listerModelesProposition()).find((m) => m.nom === nomModele);
+  if (!modele) throw new ErreurMetier('Modèle introuvable.');
+  const db = getDb();
+  const { p } = await db.transaction((tx) => propositionPourReferent(tx, propositionId, a));
+  const [x] = await db
+    .select({ clientWhatsapp: schema.client.whatsapp, telephone: schema.candidat.telephone, whatsapp: schema.candidat.whatsapp, supprimeLe: schema.candidat.supprimeLe })
+    .from(schema.proposition)
+    .innerJoin(schema.client, eq(schema.client.id, schema.proposition.clientId))
+    .innerJoin(schema.candidat, eq(schema.candidat.id, schema.proposition.candidatId))
+    .where(eq(schema.proposition.id, propositionId));
+  const ctx = await contexteProposition(propositionId, a);
+  const horsFenetreInterdit = modele.lien ? 'Ce message contient un lien d’accès personnel : il ne part directement que si le destinataire vous a écrit depuis moins de 24 h. Sinon, envoyez-le depuis votre WhatsApp.' : undefined;
+  const { envoyerAuCandidat, envoyerAuClientDuDossier } = await import('@/lib/whatsapp/envoi');
+  if (modele.destinataire === 'client') {
+    if (!x?.clientWhatsapp) throw new ErreurMetier('Aucun numéro WhatsApp pour ce client.');
+    await envoyerAuClientDuDossier({ numero: x.clientWhatsapp, dossierId: p.dossierId, texte: t, nomModele: modele.nom, ctx, masquer: masquerLienAcces, horsFenetreInterdit }, a, maintenant);
+    return;
+  }
+  if (!x || x.supprimeLe) throw new ErreurMetier('Ce candidat a été supprimé.');
+  const numero = x.whatsapp ?? x.telephone;
+  if (!numero) throw new ErreurMetier('Aucun numéro WhatsApp pour ce candidat.');
+  const { waId, modeleMeta } = await envoyerAuCandidat({ numero, candidatId: p.candidatId, texte: t, nomModele: modele.nom, ctx, masquer: masquerLienAcces, horsFenetreInterdit }, a, maintenant);
+  await db.transaction(async (tx) => {
+    await tx.insert(schema.evenementDossier).values({ dossierId: p.dossierId, auteurId: a.id, type: 'whatsapp', commentaire: `WhatsApp envoyé au candidat : ${modele.nom} (${p.libelle})`, apres: { texte: masquerLienAcces(t), propositionId } });
+    await tx.update(schema.dossier).set({ derniereActionLe: maintenant }).where(eq(schema.dossier.id, p.dossierId));
+    await journaliser({ ...audit(a), action: 'candidat.whatsapp_envoye', objetType: 'candidat', objetId: p.candidatId, details: { modele: modele.nom, texte: masquerLienAcces(t), waId, modeleMeta } }, tx);
+  });
+}
+
 // ─── Preuves (lecture journalisée) ────────────────────────────
 
 export interface FichierLu {
