@@ -157,5 +157,20 @@ export async function pdfMesDonnees(e: ExportDonnees, mentionsLegales: string): 
     for (const x of e.notifications) doc.paragraphe(`${horodatage(x.recueLe)} — ${x.titre} : ${x.texte}`, { taille: 10, apres: 3 });
   } else doc.paragraphe('Aucune notification.', { taille: 10 });
 
+  doc.titre('WhatsApp');
+  for (const x of e.whatsapp.messagesPromotionnels)
+    doc.champs([
+      ['Numéro', tel(x.numero)],
+      ['Messages promotionnels acceptés le', horodatage(x.accordLe)],
+      ['Formulation acceptée', x.formulation],
+      ['Refusés (« STOP ») le', horodatage(x.retireLe)],
+    ]);
+  if (e.whatsapp.messages.length) {
+    for (const x of e.whatsapp.messages) {
+      const contenu = [x.texte.trim(), x.pieceJointe ? `[pièce jointe : ${x.pieceJointe}]` : ''].filter(Boolean).join(' ') || `[${x.type}]`;
+      doc.paragraphe(`${horodatage(x.le)} — ${x.de} : ${contenu}`, { taille: 10, apres: 3 });
+    }
+  } else doc.paragraphe('Aucun message WhatsApp échangé avec NEXCLEAN.', { taille: 10 });
+
   return doc.enregistrer();
 }

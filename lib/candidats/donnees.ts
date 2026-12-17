@@ -164,16 +164,36 @@ export interface LignesExport {
   }[];
   placements: { propositionId: number; poste: string; client: string; statut: StatutPlacement; datePrevue: string; datePriseDePoste: string | null; finLe: string | null }[];
   notifications: { titre: string; texte: string; creeLe: Date; luLe: Date | null }[];
+  /** Conversation WhatsApp avec NEXCLEAN (COM2-01) et accord aux messages promotionnels (COM2-02 RG-09). */
+  whatsapp: {
+    consentements: { numero: string; accordLe: Date | null; formulation: string | null; retireLe: Date | null }[];
+    messages: { sens: 'entrant' | 'sortant'; type: string; texte: string; pieceJointe: string | null; horodatage: Date }[];
+  };
 }
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
+/** Types de messages WhatsApp, libellés pour le candidat (les autres restent tels quels). */
+export const TYPES_MESSAGE_WHATSAPP: Record<string, string> = {
+  text: 'Texte',
+  image: 'Image',
+  document: 'Document',
+  audio: 'Note vocale',
+  video: 'Vidéo',
+  location: 'Localisation',
+  contacts: 'Contact',
+  button: 'Réponse à un bouton',
+  interactive: 'Réponse à un bouton',
+  template: 'Message type',
+  sticker: 'Autocollant',
+};
 const MODES_ACCORD_CANDIDAT = { espace: 'Dans votre espace candidat', whatsapp: 'Par WhatsApp, enregistré par votre conseiller' } as const;
 
 /**
  * Export JSON (RG-10) : version de format, responsable du traitement, puis les données du
  * candidat. N'y figurent jamais (RG-11) : mot de passe, jetons et sessions, statut interne,
  * référent, notes et motifs internes, retours des clients, données d'autres personnes, salaire
- * d'un Placement (confidentiel), clés de stockage des fichiers.
+ * d'un Placement (confidentiel), clés de stockage des fichiers. Messages WhatsApp : ni l'identité
+ * du collaborateur qui a écrit, ni les statuts de remise, ni les échanges avec l'assistant.
  */
 export function construireExport(l: LignesExport, genereLe: Date, responsable: { nom: string; contact: string }) {
   const c = l.candidat;
@@ -219,6 +239,16 @@ export function construireExport(l: LignesExport, genereLe: Date, responsable: {
     })),
     placements: l.placements.map((x) => ({ poste: x.poste, client: x.client, statut: STATUTS_PLACEMENT[x.statut], datePrevue: x.datePrevue, datePriseDePoste: x.datePriseDePoste, finLe: x.finLe })),
     notifications: l.notifications.map((x) => ({ titre: x.titre, texte: x.texte, recueLe: iso(x.creeLe), lueLe: iso(x.luLe) })),
+    whatsapp: {
+      messagesPromotionnels: l.whatsapp.consentements.map((x) => ({ numero: x.numero, accordLe: iso(x.accordLe), formulation: x.formulation, retireLe: iso(x.retireLe) })),
+      messages: l.whatsapp.messages.map((x) => ({
+        le: iso(x.horodatage),
+        de: x.sens === 'entrant' ? 'Vous' : 'NEXCLEAN',
+        type: TYPES_MESSAGE_WHATSAPP[x.type] ?? x.type,
+        texte: x.texte,
+        pieceJointe: x.pieceJointe,
+      })),
+    },
   };
 }
 

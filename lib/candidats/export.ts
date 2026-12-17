@@ -24,7 +24,7 @@ export async function lireDonneesCandidat(candidatId: number): Promise<LignesExp
   const nom = async (table: typeof schema.ville | typeof schema.arrondissement | typeof schema.quartier, id: number | null) =>
     id ? ((await db.select({ nom: table.nom }).from(table).where(eq(table.id, id)))[0]?.nom ?? null) : null;
 
-  const [ville, arrondissement, quartier, zonesArr, zonesQuartiers, consentements, experiences, documents, candidatures, propositions, accords, placements, notifications] = await Promise.all([
+  const [ville, arrondissement, quartier, zonesArr, zonesQuartiers, consentements, experiences, documents, candidatures, propositions, accords, placements, notifications, conversations, messages] = await Promise.all([
     nom(schema.ville, c.villeId),
     nom(schema.arrondissement, c.arrondissementId),
     nom(schema.quartier, c.quartierId),
@@ -76,7 +76,23 @@ export async function lireDonneesCandidat(candidatId: number): Promise<LignesExp
       .from(schema.notificationCandidat)
       .where(eq(schema.notificationCandidat.candidatId, candidatId))
       .orderBy(desc(schema.notificationCandidat.creeLe), desc(schema.notificationCandidat.id)),
+    db.select({ numero: schema.conversation.numero }).from(schema.conversation).where(eq(schema.conversation.candidatId, candidatId)),
+    // Conversation WhatsApp avec NEXCLEAN : messages reçus et envoyés, sans auteur ni statut interne.
+    db
+      .select({ sens: schema.messageWhatsapp.sens, type: schema.messageWhatsapp.type, texte: schema.messageWhatsapp.texte, media: schema.messageWhatsapp.media, horodatage: schema.messageWhatsapp.horodatage })
+      .from(schema.messageWhatsapp)
+      .innerJoin(schema.conversation, eq(schema.conversation.id, schema.messageWhatsapp.conversationId))
+      .where(eq(schema.conversation.candidatId, candidatId))
+      .orderBy(asc(schema.messageWhatsapp.horodatage), asc(schema.messageWhatsapp.id)),
   ]);
+  const numeros = [...new Set([c.telephone, c.whatsapp, ...conversations.map((x) => x.numero)].filter((n): n is string => !!n))];
+  const consentementsWhatsapp = numeros.length
+    ? await db
+        .select({ numero: schema.consentementWhatsapp.numero, accordLe: schema.consentementWhatsapp.accordLe, formulation: schema.consentementWhatsapp.formulation, retireLe: schema.consentementWhatsapp.retireLe })
+        .from(schema.consentementWhatsapp)
+        .where(inArray(schema.consentementWhatsapp.numero, numeros))
+        .orderBy(asc(schema.consentementWhatsapp.numero))
+    : [];
   const accordDe = new Map(accords.map((a) => [a.id, a]));
 
   return {
@@ -134,6 +150,10 @@ export async function lireDonneesCandidat(candidatId: number): Promise<LignesExp
     })),
     placements,
     notifications,
+    whatsapp: {
+      consentements: consentementsWhatsapp,
+      messages: messages.map((m) => ({ sens: m.sens, type: m.type, texte: m.texte, pieceJointe: m.media ? (m.media.nom ?? m.media.mime ?? 'fichier') : null, horodatage: m.horodatage })),
+    },
   };
 }
 

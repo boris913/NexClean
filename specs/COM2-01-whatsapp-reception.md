@@ -17,7 +17,7 @@ ADR de référence : 0005, 0006, 0025. Étape A : **réception seule**. Stéphan
 
 **RG-01** Point d'entrée `POST /api/whatsapp/webhook` : vérification de la signature `X-Hub-Signature-256` (secret de l'application) **avant** toute lecture ; requête non signée → 401, journalisée. `GET` gère le défi de vérification Meta.
 
-**RG-02** Réponse 200 immédiate, traitement asynchrone ; idempotence sur l'identifiant de message WhatsApp (Meta peut renvoyer un même événement).
+**RG-02** Réponse 200 immédiate, traitement asynchrone ; idempotence sur l'identifiant de message WhatsApp (Meta peut renvoyer un même événement). Le corps brut, stocké avant traitement, est supprimé **30 jours** après sa réception une fois traité (ou abandonné après 3 essais) ; à la suppression ou à l'anonymisation d'un candidat, les corps déjà traités qui citent son numéro sont supprimés aussitôt. Exception : l'historique et les contacts synchronisés au raccordement (`history`, `smb_app_state_sync`), pas encore importés, dont le corps brut est la seule copie.
 
 **RG-03** Types traités : texte, image, document, audio (note vocale), localisation, contact, réponses à boutons. Les médias sont téléchargés immédiatement (les URL Meta expirent) et stockés en interne (ADR 0003), 5 Mo max par fichier comme le reste du système (au-delà : lien conservé, marqué « trop volumineux »).
 

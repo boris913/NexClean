@@ -1,7 +1,7 @@
 // WhatsApp Cloud API, réception (specs/COM2-01 RG-02..06, RG-09).
 // Le webhook stocke le corps brut puis répond 200 ; ce module traite la file (juste après la
 // réponse, et par la tâche planifiée pour les reprises). Chaque message est idempotent (wamid).
-import { and, asc, desc, eq, gt, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, not, notInArray, or, sql } from 'drizzle-orm';
 import { getDb, schema } from '@/lib/db';
 import { env } from '@/lib/env';
 import { creerDemande } from '@/lib/dossiers/service';
@@ -9,6 +9,7 @@ import { STATUTS_FINAUX } from '@/lib/dossiers/statuts';
 import { listesLieux } from '@/lib/geo/service';
 import { referenceDepuisTexte } from '@/lib/acquisition/source';
 import { idsDirection, notifier } from '@/lib/notifications';
+import { journaliser } from '@/lib/audit';
 import { lireParametre } from '@/lib/parametres';
 import { ajouterHeuresOuvrees } from '@/lib/dossiers/heures-ouvrees';
 import { getStockage, nouvelleCle } from '@/lib/fichiers/stockage';
@@ -67,6 +68,34 @@ export async function traiterWebhooksEnAttente(limite = 50, maintenant = new Dat
       await db.update(w).set({ erreur: String(err instanceof Error ? err.message : err).slice(0, 1000) }).where(eq(w.id, r.id));
     }
   }
+  return n;
+}
+
+/**
+ * RG-02 : un corps brut ne sert qu'au traitement (et à la reprise). Il est supprimé 30 jours après
+ * sa réception une fois traité, ou abandonné après 3 essais : les messages, eux, sont en base, et
+ * les numéros, noms de profil et textes des corps bruts ne restent pas indéfiniment.
+ * Sauf l'historique et les contacts synchronisés au raccordement (coexistence) : pas encore importés,
+ * le corps brut en est la seule copie.
+ */
+export const JOURS_CONSERVATION_WEBHOOKS = 30;
+const CHAMPS_NON_IMPORTES = ['history', 'smb_app_state_sync'] as const;
+/** Corps portant un historique ou des contacts synchronisés (gardés tant qu'ils ne sont pas importés). */
+export const synchronisationNonImportee = (corps: typeof schema.webhookWhatsapp.corps) =>
+  or(...CHAMPS_NON_IMPORTES.map((field) => sql`${corps} @> ${JSON.stringify({ entry: [{ changes: [{ field }] }] })}::jsonb`))!;
+
+export async function purgerWebhooks(maintenant = new Date(), limite = 5000): Promise<number> {
+  const db = getDb();
+  const w = schema.webhookWhatsapp;
+  const avant = new Date(maintenant.getTime() - JOURS_CONSERVATION_WEBHOOKS * 24 * 60 * 60 * 1000);
+  const anciens = db
+    .select({ id: w.id })
+    .from(w)
+    .where(and(lt(w.recuLe, avant), or(sql`${w.traiteLe} is not null`, sql`${w.essais} >= ${MAX_ESSAIS}`), not(synchronisationNonImportee(w.corps))))
+    .orderBy(w.id)
+    .limit(limite);
+  const n = (await db.delete(w).where(inArray(w.id, anciens)).returning({ id: w.id })).length;
+  if (n) await journaliser({ acteurType: 'systeme', action: 'whatsapp.webhooks_purges', details: { nombre: n, avant: avant.toISOString() } });
   return n;
 }
 
