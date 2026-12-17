@@ -1,6 +1,6 @@
 // Réponses WhatsApp (specs/COM2-02 RG-02, RG-06..10).
 import { describe, expect, it } from 'vitest';
-import { automateSuspendu, contientPrix, doitAccuser, estStop, fenetreOuverte, libelleHoraires, libelleOuverture, marketingAutorise, ouverture, remplir, reponseRapide } from '@/lib/whatsapp/automate';
+import { automateSuspendu, contientPrix, doitAccuser, estStop, etatQualite, fenetreOuverte, libelleHoraires, libelleOuverture, marketingAutorise, ouverture, remplir, reponseRapide } from '@/lib/whatsapp/automate';
 import { HEURES_OUVREES_PAR_DEFAUT, WA_REPONSES_RAPIDES } from '@/lib/parametres';
 
 const t = (iso: string) => new Date(`${iso}+01:00`);
@@ -75,5 +75,12 @@ describe('marketing (RG-09, RG-10)', () => {
     expect(marketingAutorise({ ...base, retireLe: t('2026-10-01T10:00:00') }).ok).toBe(true); // accord redonné après le STOP
     expect(marketingAutorise({ ...base, envoisSemaine: 1 }).ok).toBe(false);
     expect(marketingAutorise({ ...base, qualite: 'RED' }).ok).toBe(false);
+  });
+  it('note de qualité affichée au tableau de bord', () => {
+    expect(etatQualite('GREEN')).toMatchObject({ libelle: 'Bonne', ton: 'vert' });
+    expect(etatQualite('YELLOW')).toMatchObject({ libelle: 'Moyenne', ton: 'orange' });
+    expect(etatQualite('RED')).toMatchObject({ libelle: 'Basse', ton: 'rouge', detail: expect.stringMatching(/suspendus/) });
+    expect(etatQualite('UNKNOWN')).toMatchObject({ libelle: 'Inconnue', ton: 'neutre' });
+    expect(etatQualite(null).ton).toBe('neutre');
   });
 });

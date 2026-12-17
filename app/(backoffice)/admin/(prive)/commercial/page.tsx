@@ -11,8 +11,12 @@ import { Carte, classeBouton, EtatVide, Pastille, TitrePage } from '@/components
 import { indicateursAgent } from '@/lib/ia/indicateurs-agent';
 import { MOTIFS_PASSAGE } from '@/lib/ia/agent-regles';
 import { indicateursVeille } from '@/lib/veille/indicateurs';
+import { lireEtat } from '@/lib/whatsapp/envoi';
+import { etatQualite } from '@/lib/whatsapp/automate';
 
 export const metadata = { title: 'Commercial' };
+
+const FORMAT_LECTURE = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Douala', dateStyle: 'medium', timeStyle: 'short' });
 
 function Indicateur({ valeur, libelle, detail, alerte = false }: { valeur: string; libelle: string; detail?: string; alerte?: boolean }) {
   return (
@@ -67,6 +71,9 @@ export default async function Commercial({ searchParams }: { searchParams: Promi
   const agent = voitTout(c) ? await indicateursAgent({ du, au }) : null;
   // COM4-01 RG-12 : veille prospects par source et par requête (Direction).
   const veille = voitTout(c) ? await indicateursVeille({ du, au }) : null;
+  // COM2-02 RG-10 : note de qualité du numéro WhatsApp, lue chaque heure chez Meta (Direction).
+  const qualite = voitTout(c) ? await lireEtat<{ note: string; le: string }>('qualite') : null;
+  const q = qualite ? etatQualite(qualite.note) : null;
   const lien = (x: { periode?: Periode; dim?: Dimension }) => `?${new URLSearchParams({ periode: x.periode ?? periode, dim: x.dim ?? dim })}`;
   const dimensions = (Object.keys(DIMENSIONS) as Dimension[]).filter((d) => d !== 'referent' || voitTout(c));
 
@@ -102,6 +109,17 @@ export default async function Commercial({ searchParams }: { searchParams: Promi
         <Indicateur valeur={formaterMontant(t.facture)} libelle="CA facturé TTC" />
         <Indicateur valeur={formaterMontant(t.encaisse)} libelle="CA encaissé" />
       </section>
+
+      {qualite && q && (
+        <Carte titre="Numéro WhatsApp">
+          <div className="flex flex-wrap items-start gap-3 text-sm">
+            <span className="text-ink-600">Note de qualité Meta</span>
+            <Pastille ton={q.ton} point>{q.libelle}</Pastille>
+            <p className="basis-full text-ink-600">{q.detail}</p>
+            <p className="basis-full text-xs text-ink-400">Dernière lecture : {FORMAT_LECTURE.format(new Date(qualite.le))}</p>
+          </div>
+        </Carte>
+      )}
 
       {agent && agent.conversationsPrises + agent.brouillons > 0 && (
         <Carte titre="Assistant virtuel WhatsApp" actions={<Link href="/admin/agent" className="text-sm text-primary hover:underline">Détails</Link>}>
