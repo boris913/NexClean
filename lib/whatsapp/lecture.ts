@@ -35,20 +35,21 @@ const colonnes = {
   dernierSortantLe: schema.conversation.dernierSortantLe,
   automate: schema.conversation.automate,
   agent: schema.conversation.agent,
+  personnel: schema.conversation.personnel,
   dossierAgentCoupe: schema.dossier.agentCoupe,
   nonTraitee: sql<boolean>`coalesce(${conditionNonTraitee}, false)`,
   dernierTexte: sql<string | null>`(select ${schema.messageWhatsapp.texte} from ${schema.messageWhatsapp} where ${schema.messageWhatsapp.conversationId} = ${schema.conversation.id} order by ${schema.messageWhatsapp.horodatage} desc limit 1)`,
 };
 
-/** RG-08 : non traitées d'abord (la plus ancienne attente en tête), puis par dernier message. */
-export async function listerConversations(a: Demandeur, filtre: 'toutes' | 'non_traitees' = 'toutes', limite = 100) {
+/** RG-08 : non traitées d'abord (la plus ancienne attente en tête), puis par dernier message ; RG-11 : contacts personnels à part. */
+export async function listerConversations(a: Demandeur, filtre: 'toutes' | 'non_traitees' | 'personnels' = 'toutes', limite = 100) {
   return getDb()
     .select(colonnes)
     .from(schema.conversation)
     .leftJoin(schema.candidat, eq(schema.candidat.id, schema.conversation.candidatId))
     .leftJoin(schema.dossier, eq(schema.dossier.id, schema.conversation.dossierId))
     .leftJoin(schema.client, eq(schema.client.id, schema.conversation.clientId))
-    .where(and(visibilite(a), filtre === 'non_traitees' ? conditionNonTraitee : undefined))
+    .where(and(visibilite(a), eq(schema.conversation.personnel, filtre === 'personnels'), filtre === 'non_traitees' ? conditionNonTraitee : undefined))
     .orderBy(desc(sql`coalesce(${conditionNonTraitee}, false)`), sql`case when coalesce(${conditionNonTraitee}, false) then ${schema.conversation.dernierEntrantLe} end asc`, desc(sql`greatest(${schema.conversation.dernierEntrantLe}, ${schema.conversation.dernierSortantLe})`))
     .limit(limite);
 }

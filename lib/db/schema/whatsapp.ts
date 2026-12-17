@@ -44,6 +44,8 @@ export const conversation = pgTable(
     automate: text('automate').$type<'actif' | 'manuel'>().notNull().default('actif'),
     /** COM3-02 RG-05, RG-07 : « actif », « coupe » (interrupteur de la conversation) ou « passe » (main passée à un conseiller). */
     agent: text('agent').$type<'actif' | 'coupe' | 'passe'>().notNull().default('actif'),
+    /** RG-11 : contact personnel du téléphone, ni enregistré, ni envoyé à l'IA, ni répondu automatiquement. */
+    personnel: boolean('personnel').notNull().default(false),
     creeLe: timestamp('cree_le', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('conversation_dossier_idx').on(t.dossierId), index('conversation_entrant_idx').on(t.dernierEntrantLe)],

@@ -71,11 +71,12 @@ async function enregistrerSortant(conv: { id: number; dossierId: number | null }
 
 async function conversationPourEcriture(id: number, a: Acteur) {
   const [c] = await getDb()
-    .select({ id: schema.conversation.id, numero: schema.conversation.numero, dossierId: schema.conversation.dossierId, candidatId: schema.conversation.candidatId, dernierEntrantLe: schema.conversation.dernierEntrantLe, automate: schema.conversation.automate, referentId: schema.dossier.referentId })
+    .select({ id: schema.conversation.id, numero: schema.conversation.numero, dossierId: schema.conversation.dossierId, candidatId: schema.conversation.candidatId, dernierEntrantLe: schema.conversation.dernierEntrantLe, automate: schema.conversation.automate, personnel: schema.conversation.personnel, referentId: schema.dossier.referentId })
     .from(schema.conversation)
     .leftJoin(schema.dossier, eq(schema.dossier.id, schema.conversation.dossierId))
     .where(eq(schema.conversation.id, id));
   if (!c) throw new ErreurMetier('Conversation introuvable.');
+  if (c.personnel) throw new ErreurMetier('Contact personnel : écrivez-lui depuis le téléphone.');
   if (!peut(a.roles, 'messagerie.voir_tout') && !(c.dossierId && peutTraiter(a, c.referentId))) throw new ErreurMetier('Accès refusé.');
   return c;
 }

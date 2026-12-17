@@ -14,7 +14,8 @@ import { lireParametre } from '@/lib/parametres';
 import { ajouterHeuresOuvrees } from '@/lib/dossiers/heures-ouvrees';
 import { getStockage, nouvelleCle } from '@/lib/fichiers/stockage';
 import type { MediaWhatsapp } from '@/lib/db/schema/whatsapp';
-import { lireWebhook, type MessageNormalise, type StatutNormalise } from './evenements';
+import { lireWebhook, numerosDuWebhook, sansNumeros, type MessageNormalise, type StatutNormalise } from './evenements';
+import { numerosPersonnels } from './personnel';
 import { lieuProbable, posteProbable, typeProbable } from './qualification';
 import { lireHistorique } from './historique';
 
@@ -40,9 +41,12 @@ const extrait = (t: string, n = 500) => (t.length > n ? `${t.slice(0, n - 1)}…
 
 export const whatsappActif = () => !!env().WHATSAPP_APP_SECRET;
 
-/** RG-02 : stockage du corps brut, avant tout traitement. */
-export async function enregistrerWebhook(corps: unknown): Promise<number> {
-  const [r] = await getDb().insert(schema.webhookWhatsapp).values({ corps }).returning({ id: schema.webhookWhatsapp.id });
+/** RG-02 : stockage du corps brut, avant tout traitement ; RG-11 : sans ce qui concerne les contacts personnels. */
+export async function enregistrerWebhook(corps: unknown): Promise<number | null> {
+  const personnels = await numerosPersonnels(numerosDuWebhook(corps));
+  const conserve = personnels.size ? sansNumeros(corps, personnels) : corps;
+  if (!conserve) return null;
+  const [r] = await getDb().insert(schema.webhookWhatsapp).values({ corps: conserve }).returning({ id: schema.webhookWhatsapp.id });
   return r!.id;
 }
 
@@ -112,7 +116,7 @@ type Tx = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
 /**
  * RG-12 : importe dans les conversations l'historique synchronisé au raccordement (coexistence),
  * pour les seuls numéros déjà connus : conversation existante, candidat ou client. Les autres fils
- * (contacts personnels du téléphone, inconnus) ne sont pas importés ; leur corps brut est purgé à
+ * (contacts personnels du téléphone, marqués (RG-11) ou inconnus) ne sont pas importés ; leur corps brut est purgé à
  * 30 jours (RG-02). Messages passés : aucun Dossier ouvert, aucune réponse automatique, pas d'agent,
  * pas d'événement dans l'historique des dossiers. Les dates de dernier message reçu et envoyé de la
  * conversation avancent si l'historique est plus récent (fenêtre de 24 h, ordre de la Messagerie).
@@ -204,8 +208,10 @@ async function conversationsConnues(tx: Tx, numeros: string[]): Promise<Map<stri
   const r = new Map<string, number>();
   if (!numeros.length) return r;
   const c = schema.conversation;
-  for (const x of await tx.select({ id: c.id, numero: c.numero }).from(c).where(inArray(c.numero, numeros))) r.set(x.numero, x.id);
-  const restants = numeros.filter((n) => !r.has(n));
+  const existantes = await tx.select({ id: c.id, numero: c.numero, personnel: c.personnel }).from(c).where(inArray(c.numero, numeros));
+  // RG-11 : un contact personnel n'est jamais importé (ni rattaché à un candidat ou un client).
+  for (const x of existantes) if (!x.personnel) r.set(x.numero, x.id);
+  const restants = numeros.filter((n) => !existantes.some((x) => x.numero === n));
   if (!restants.length) return r;
   const k = schema.candidat;
   const candidats = await tx
@@ -310,6 +316,7 @@ export async function appliquerMessage(m: MessageNormalise, maintenant = new Dat
 async function enregistrerMessage(m: MessageNormalise, maintenant: Date): Promise<number | null> {
   const db = getDb();
   let conv = await conversationDe(m.numero, m.nomProfil);
+  if (conv.personnel) return null; // RG-11 : contact marqué entre la réception et le traitement
   const media: MediaWhatsapp | null = m.media ? { ...m.media, cle: null, essais: 0 } : null;
   const [insere] = await db
     .insert(schema.messageWhatsapp)

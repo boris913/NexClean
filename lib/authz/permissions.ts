@@ -33,6 +33,8 @@ export const PERMISSIONS = {
   'commercial.tableau_de_bord': ['referent', 'direction'],
   /** Messagerie WhatsApp (COM2-01 RG-10) : toutes les conversations. Un Référent voit celles de ses Dossiers. */
   'messagerie.voir_tout': ['direction'],
+  /** COM2-01 RG-11 : marquer un contact comme personnel (efface ses messages et la demande créée). */
+  'messagerie.contact_personnel': ['direction'],
   /** COM3-02 : mode de l'agent conversationnel, base de connaissances, indicateurs de l'agent. */
   'agent.gerer': ['direction'],
   /** ADR 0025 : raccorder un numéro WhatsApp à la Cloud API (inscription intégrée de Meta). */
